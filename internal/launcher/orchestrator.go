@@ -407,6 +407,7 @@ func New(cfg Config) (*Orchestrator, error) {
 		mode:          "tutor",
 		mcpProcs:      make(map[*managedProc]struct{}),
 	}
+	o.localLLM.SetLauncherBinary(launcherBin)
 
 	srv, err := ipc.NewServer(ipc.ServerConfig{
 		SocketPath:    controlSock,
@@ -494,6 +495,7 @@ func (o *Orchestrator) StartTutorUI(uiArgs []string) (*managedProc, error) {
 	args = append(args, uiArgs...)
 
 	cmd := exec.Command(bins.Dive, args...)
+	cmd.Env = replaceOrAppendEnv(os.Environ(), config.LocalLLMTokenFileEnv, o.localLLM.TokenFilePath())
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	mp, err := startManaged(cmd)
@@ -629,6 +631,7 @@ func (o *Orchestrator) enableExecutionLocked(ctx context.Context) (ExecutionStat
 		"-ledger-snapshot", ledgerPath,
 		"-launcher-stdin-bootstrap",
 	)
+	brokerCmd.Env = replaceOrAppendEnv(os.Environ(), config.LocalLLMTokenFileEnv, o.localLLM.TokenFilePath())
 	configureBackgroundCmd(brokerCmd)
 	brokerStderr := newBoundedStderrCapture(4096)
 	brokerCmd.Stderr = io.MultiWriter(os.Stderr, brokerStderr)
@@ -1055,6 +1058,7 @@ func (o *Orchestrator) RunMCPStdio(ctx context.Context, consentAck bool) error {
 
 	ptrPath := filepath.Join(o.runtimeDir, fmt.Sprintf("mcp-%d.ptr", o.ticketSeq.Add(1)))
 	cmd := exec.Command(bins.MCP, "-ticket-pointer", ptrPath)
+	cmd.Env = replaceOrAppendEnv(os.Environ(), config.LocalLLMTokenFileEnv, o.localLLM.TokenFilePath())
 	configureBackgroundCmd(cmd)
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout

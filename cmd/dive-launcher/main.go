@@ -54,11 +54,16 @@ func run() int {
 	checkUpdateFlag := fs.Bool("check-update", false, "Opt-in read-only GitHub Release check (<=3s, zero telemetry, no auto-download)")
 	evalFlag := fs.Bool("eval", false, "Run deterministic offline evaluation suite via sibling dive binary and exit")
 	versionFlag := fs.Bool("version", false, "Print Dive Makeup version and exit")
+	reapPGIDFlag := fs.Int("internal-reap-pgid", 0, "Internal parent-death guardian for managed local inference child")
 	if err := fs.Parse(filterLaunchArgs(os.Args[1:])); err != nil {
 		if err == flag.ErrHelp {
 			return 0
 		}
 		return 2
+	}
+
+	if *reapPGIDFlag > 0 {
+		return launcher.RunChildPGIDReaper(*reapPGIDFlag)
 	}
 
 	if *versionFlag {

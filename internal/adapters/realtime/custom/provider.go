@@ -269,20 +269,26 @@ func (p *Provider) isEpochRevokedOrClosed(epoch uint64) bool {
 }
 
 func (p *Provider) runTurn(turnCtx, parentCtx context.Context, sid, baseURL string, protocol config.CustomProtocol, model string, history []chatHistoryItem, in realtime.TurnInput) {
-	apiKey, err := p.opts.Secrets.Get(config.SecretKeyCustomAPIKey)
-	if err != nil {
-		if !config.IsSecretMissing(err) || !config.IsLoopbackEndpoint(baseURL) {
-			p.emitIfEpochValid(in.Epoch, realtime.Event{
-				Kind:       realtime.EventError,
-				SessionID:  sid,
-				Epoch:      in.Epoch,
-				TurnID:     in.TurnID,
-				ObservedAt: time.Now(),
-				Err:        err,
-			})
-			return
+	var apiKey []byte
+	var err error
+	if localTok, ok := config.ResolveManagedLocalTokenForURL(baseURL); ok {
+		apiKey = localTok
+	} else {
+		apiKey, err = p.opts.Secrets.Get(config.SecretKeyCustomAPIKey)
+		if err != nil {
+			if !config.IsSecretMissing(err) || !config.IsLoopbackEndpoint(baseURL) {
+				p.emitIfEpochValid(in.Epoch, realtime.Event{
+					Kind:       realtime.EventError,
+					SessionID:  sid,
+					Epoch:      in.Epoch,
+					TurnID:     in.TurnID,
+					ObservedAt: time.Now(),
+					Err:        err,
+				})
+				return
+			}
+			apiKey = nil
 		}
-		apiKey = nil
 	}
 	defer config.ZeroBytes(apiKey)
 

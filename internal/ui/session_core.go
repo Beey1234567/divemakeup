@@ -530,6 +530,9 @@ func BuildDecisionRouter(cfg config.DecisionConfig, secrets config.SecretReader)
 		}
 		fb := config.FallbackSecretKeyForDecision(cfg)
 		secretFn := func() ([]byte, error) {
+			if tok, ok := config.ResolveManagedLocalTokenForURL(ep); ok {
+				return tok, nil
+			}
 			if secrets == nil {
 				if config.IsLoopbackEndpoint(ep) {
 					return nil, nil
@@ -565,6 +568,9 @@ func BuildDecisionRouter(cfg config.DecisionConfig, secrets config.SecretReader)
 			Model:       cfg.ActiveModel(),
 			SupportsImg: true,
 			SecretFunc: func() ([]byte, error) {
+				if tok, ok := config.ResolveManagedLocalTokenForURL(ep); ok {
+					return tok, nil
+				}
 				if secrets == nil {
 					if config.IsLoopbackEndpoint(ep) {
 						return nil, nil
@@ -596,6 +602,9 @@ func BuildDecisionRouter(cfg config.DecisionConfig, secrets config.SecretReader)
 			Model:       cfg.ActiveModel(),
 			SupportsImg: false,
 			SecretFunc: func() ([]byte, error) {
+				if tok, ok := config.ResolveManagedLocalTokenForURL(ep); ok {
+					return tok, nil
+				}
 				if secrets == nil {
 					if config.IsLoopbackEndpoint(ep) {
 						return nil, nil

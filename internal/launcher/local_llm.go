@@ -5,6 +5,7 @@ import (
 	"archive/zip"
 	"compress/gzip"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -39,17 +40,20 @@ const (
 //   - "bundled": preloaded runtime + model shipped inside app resources (offline out-of-the-box)
 //   - "thin": lightweight app package with on-demand SHA-256-verified HTTPS download into user cache
 type LocalLLMManager struct {
-	binDir   string
-	cacheDir string
-	guard    *ChildGuard
-	logger   *slog.Logger
-	httpCli  *http.Client
+	binDir      string
+	cacheDir    string
+	launcherBin string
+	guard       *ChildGuard
+	logger      *slog.Logger
+	httpCli     *http.Client
 
 	lifecycleMu sync.Mutex // serializes Start / Stop / Close so concurrent calls never orphan children
 
 	mu              sync.Mutex
 	closed          bool
 	proc            *managedProc
+	reaper          *parentDeathReaper
+	apiToken        []byte
 	runningPort     int
 	loadedModelID   string
 	servedAlias     string
@@ -60,6 +64,20 @@ type LocalLLMManager struct {
 	lastErr         string
 
 	dlWg sync.WaitGroup
+}
+
+// SetLauncherBinary records the verified dive-launcher executable path used for macOS/BSD
+// pipe-EOF parent-death guardian spawning.
+func (m *LocalLLMManager) SetLauncherBinary(path string) {
+	m.mu.Lock()
+	m.launcherBin = strings.TrimSpace(path)
+	m.mu.Unlock()
+}
+
+// TokenFilePath returns the 0600 port-bound token file path for authenticating local clients
+// against the managed llama-server instance.
+func (m *LocalLLMManager) TokenFilePath() string {
+	return filepath.Join(m.cacheDir, "runtime.token")
 }
 
 // NewLocalLLMManager creates a LocalLLMManager resolving bundled resources next to binDir
@@ -804,6 +822,18 @@ func (m *LocalLLMManager) Start(ctx context.Context, modelID, customGGUF, custom
 		return m.Status(), err
 	}
 
+	// Mint a fresh per-launch 256-bit Bearer token passed via LLAMA_API_KEY env var
+	// (never on CLI args, never logged, never exposed over IPC) so untrusted local
+	// processes cannot call the loopback inference server unauthenticated.
+	rawTok := make([]byte, 32)
+	if _, err := rand.Read(rawTok); err != nil {
+		m.setLastError("local_llm: failed to generate auth token")
+		return m.Status(), fmt.Errorf("local_llm: mint api token: %w", err)
+	}
+	tokenStr := "dive-local-" + hex.EncodeToString(rawTok)
+	config.ZeroBytes(rawTok)
+	tokenBytes := []byte(tokenStr)
+
 	args := []string{
 		"--host", "127.0.0.1",
 		"--port", strconv.Itoa(port),
@@ -822,11 +852,13 @@ func (m *LocalLLMManager) Start(ctx context.Context, modelID, customGGUF, custom
 	}
 
 	cmd := exec.Command(rtBin, args...)
+	cmd.Env = replaceOrAppendEnv(os.Environ(), "LLAMA_API_KEY", tokenStr)
 	configureLocalLLMCmd(cmd)
 	stderrCap := newBoundedStderrCapture(4096)
 	cmd.Stderr = stderrCap
 	mp, err := startManaged(cmd)
 	if err != nil {
+		config.ZeroBytes(tokenBytes)
 		m.setLastError(err.Error())
 		return m.Status(), fmt.Errorf("local_llm: start llama-server: %w", err)
 	}
@@ -835,15 +867,30 @@ func (m *LocalLLMManager) Start(ctx context.Context, modelID, customGGUF, custom
 			m.logger.Warn("local_llm: attach child guard failed", "err", err)
 		}
 	}
+	var reaper *parentDeathReaper
+	if runtime.GOOS != "linux" && runtime.GOOS != "windows" && mp.pid() > 1 {
+		m.mu.Lock()
+		lBin := m.launcherBin
+		m.mu.Unlock()
+		if r, rErr := spawnParentDeathReaper(lBin, mp.pid()); rErr != nil {
+			m.logger.Warn("local_llm: attach macOS parent-death reaper failed", "err", rErr)
+		} else {
+			reaper = r
+		}
+	}
 
 	// Register pending child immediately BEFORE readiness wait so Close/Stop can never miss it.
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
 		mp.stopBounded(2 * time.Second)
+		reaper.Disarm()
+		config.ZeroBytes(tokenBytes)
 		return m.Status(), errors.New("local_llm: manager closed during startup")
 	}
 	m.proc = mp
+	m.reaper = reaper
+	m.apiToken = tokenBytes
 	m.runningPort = port
 	m.loadedModelID = resolvedID
 	m.servedAlias = servedAlias
@@ -871,6 +918,7 @@ func (m *LocalLLMManager) Start(ctx context.Context, modelID, customGGUF, custom
 			return m.Status(), errors.New(msg)
 		}
 		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, healthURL, nil)
+		req.Header.Set("Authorization", "Bearer "+tokenStr)
 		resp, rerr := hc.Do(req)
 		if rerr == nil {
 			_ = resp.Body.Close()
@@ -882,12 +930,20 @@ func (m *LocalLLMManager) Start(ctx context.Context, modelID, customGGUF, custom
 		time.Sleep(150 * time.Millisecond)
 	}
 	if !ready {
-		m.clearProcIfMatch(mp)
 		mp.stopBounded(2 * time.Second)
+		m.clearProcIfMatch(mp)
 		msg := "local_llm: timed out waiting for llama-server /health readiness"
 		if ctx.Err() != nil {
 			msg = "local_llm: startup cancelled before /health readiness"
 		}
+		m.setLastError(msg)
+		return m.Status(), errors.New(msg)
+	}
+
+	if err := config.WriteManagedLocalTokenFile(m.TokenFilePath(), port, tokenStr); err != nil {
+		mp.stopBounded(2 * time.Second)
+		m.clearProcIfMatch(mp)
+		msg := fmt.Sprintf("local_llm: persist runtime auth token failed: %v", err)
 		m.setLastError(msg)
 		return m.Status(), errors.New(msg)
 	}
@@ -899,28 +955,59 @@ func (m *LocalLLMManager) Start(ctx context.Context, modelID, customGGUF, custom
 	return m.Status(), nil
 }
 
+func replaceOrAppendEnv(base []string, key, val string) []string {
+	prefix := key + "="
+	out := make([]string, 0, len(base)+1)
+	for _, kv := range base {
+		if strings.HasPrefix(kv, prefix) {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return append(out, prefix+val)
+}
+
 func (m *LocalLLMManager) clearProcIfMatch(mp *managedProc) {
 	m.mu.Lock()
-	if m.proc == mp {
+	var reaper *parentDeathReaper
+	var tok []byte
+	matched := m.proc == mp
+	if matched {
 		m.proc = nil
+		reaper = m.reaper
+		m.reaper = nil
+		tok = m.apiToken
+		m.apiToken = nil
 		m.runningPort = 0
 		m.loadedModelID = ""
 		m.servedAlias = ""
 	}
 	m.mu.Unlock()
+	if matched {
+		config.RemoveManagedLocalTokenFile(m.TokenFilePath())
+		config.ZeroBytes(tok)
+		reaper.Disarm()
+	}
 }
 
 func (m *LocalLLMManager) stopLocked() {
 	m.mu.Lock()
 	mp := m.proc
+	reaper := m.reaper
+	tok := m.apiToken
 	m.proc = nil
+	m.reaper = nil
+	m.apiToken = nil
 	m.runningPort = 0
 	m.loadedModelID = ""
 	m.servedAlias = ""
 	m.mu.Unlock()
+	config.RemoveManagedLocalTokenFile(m.TokenFilePath())
+	config.ZeroBytes(tok)
 	if mp != nil {
 		mp.stopBounded(2 * time.Second)
 	}
+	reaper.Disarm()
 }
 
 // Stop gracefully terminates the managed llama-server child process (idempotent).

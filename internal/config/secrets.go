@@ -2,9 +2,13 @@ package config
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -272,6 +276,146 @@ func FallbackSecretKeyForSpeechSTT(s SpeechConfig) SecretKey {
 // FallbackSecretKeyForSpeechTTS returns the verified vendor fallback key for Speech.TTSBaseURL (or "").
 func FallbackSecretKeyForSpeechTTS(s SpeechConfig) SecretKey {
 	return VendorFallbackSecretKeyForURL(s.TTSBaseURL)
+}
+
+// FallbackSecretKeyForGrounding returns the verified vendor fallback key for Grounding.BaseURL (or "").
+func FallbackSecretKeyForGrounding(g GroundingConfig) SecretKey {
+	u := strings.TrimSpace(g.BaseURL)
+	if u == "" {
+		u = DefaultGroundingBaseURL
+	}
+	return VendorFallbackSecretKeyForURL(u)
+}
+
+// LocalLLMTokenFileEnv overrides the default managed llama-server runtime token file path.
+// dive-launcher propagates this to child processes so custom stateDir / tests stay isolated.
+const LocalLLMTokenFileEnv = "DIVE_LOCAL_LLM_TOKEN_FILE"
+
+// LocalLLMTokenRecord binds an ephemeral per-launch llama-server Bearer token strictly to its loopback port.
+type LocalLLMTokenRecord struct {
+	Port  int    `json:"port"`
+	Token string `json:"token"`
+}
+
+// DefaultLocalLLMTokenPath returns <UserConfigDir>/DiveMakeup/state/local-llm/runtime.token.
+func DefaultLocalLLMTokenPath() (string, error) {
+	cfgPath, err := DefaultConfigPath()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(filepath.Dir(cfgPath), "state", "local-llm", "runtime.token"), nil
+}
+
+// WriteManagedLocalTokenFile atomically writes a 0600 port-bound token file for the managed llama-server.
+func WriteManagedLocalTokenFile(path string, port int, token string) error {
+	clean := filepath.Clean(strings.TrimSpace(path))
+	if clean == "" || clean == "." {
+		return errors.New("config: local llm token path is empty")
+	}
+	if port < 1024 || port > 65535 || strings.TrimSpace(token) == "" {
+		return errors.New("config: invalid local llm token record")
+	}
+	if err := os.MkdirAll(filepath.Dir(clean), 0o700); err != nil {
+		return err
+	}
+	payload, err := json.Marshal(LocalLLMTokenRecord{Port: port, Token: token})
+	if err != nil {
+		return err
+	}
+	defer ZeroBytes(payload)
+	tmp := clean + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(payload); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	_ = os.Chmod(tmp, 0o600)
+	return os.Rename(tmp, clean)
+}
+
+// RemoveManagedLocalTokenFile overwrites and removes the runtime token file on engine stop/close.
+func RemoveManagedLocalTokenFile(path string) {
+	clean := filepath.Clean(strings.TrimSpace(path))
+	if clean == "" || clean == "." {
+		return
+	}
+	if fi, err := os.Lstat(clean); err == nil && fi.Mode().IsRegular() && fi.Size() > 0 && fi.Size() <= 4096 {
+		if f, err := os.OpenFile(clean, os.O_WRONLY, 0o600); err == nil {
+			_, _ = f.Write(make([]byte, fi.Size()))
+			_ = f.Sync()
+			_ = f.Close()
+		}
+	}
+	_ = os.Remove(clean)
+}
+
+// ResolveManagedLocalTokenForURL returns a freshly cloned Bearer token ONLY when rawURL is a
+// loopback HTTP(S) endpoint whose explicit port matches the currently running managed llama-server
+// recorded in DIVE_LOCAL_LLM_TOKEN_FILE (or DefaultLocalLLMTokenPath). Callers MUST zero the slice.
+func ResolveManagedLocalTokenForURL(rawURL string) ([]byte, bool) {
+	p := strings.TrimSpace(os.Getenv(LocalLLMTokenFileEnv))
+	if p == "" {
+		def, err := DefaultLocalLLMTokenPath()
+		if err != nil {
+			return nil, false
+		}
+		p = def
+	}
+	return ResolveManagedLocalTokenForURLFromFile(p, rawURL)
+}
+
+// ResolveManagedLocalTokenForURLFromFile is the explicit-path variant of ResolveManagedLocalTokenForURL.
+func ResolveManagedLocalTokenForURLFromFile(tokenPath, rawURL string) ([]byte, bool) {
+	if !IsLoopbackEndpoint(rawURL) {
+		return nil, false
+	}
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return nil, false
+	}
+	portStr := u.Port()
+	if portStr == "" {
+		return nil, false
+	}
+	reqPort, err := strconv.Atoi(portStr)
+	if err != nil || reqPort < 1024 || reqPort > 65535 {
+		return nil, false
+	}
+	clean := filepath.Clean(strings.TrimSpace(tokenPath))
+	if clean == "" || clean == "." {
+		return nil, false
+	}
+	fi, err := os.Lstat(clean)
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() == 0 || fi.Size() > 4096 {
+		return nil, false
+	}
+	raw, err := os.ReadFile(clean)
+	if err != nil {
+		return nil, false
+	}
+	defer ZeroBytes(raw)
+	var rec LocalLLMTokenRecord
+	if err := json.Unmarshal(raw, &rec); err != nil {
+		return nil, false
+	}
+	tok := strings.TrimSpace(rec.Token)
+	if rec.Port != reqPort || tok == "" || len(tok) > MaxSecretSize {
+		return nil, false
+	}
+	return []byte(tok), true
 }
 
 // ResolveSecretWithFallback reads primary first, then each valid non-empty fallback slot in order,

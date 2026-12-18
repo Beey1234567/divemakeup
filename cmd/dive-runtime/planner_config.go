@@ -11,6 +11,7 @@ import (
 
 	"github.com/web-casa/divemakeup/internal/config"
 	"github.com/web-casa/divemakeup/internal/decision"
+	"github.com/web-casa/divemakeup/internal/decision/grounding"
 )
 
 type classicPlannerResolveOpts struct {
@@ -84,6 +85,9 @@ func resolveClassicPlannerSettings(opts classicPlannerResolveOpts) (resolvedClas
 	readKeyWithFallback := func(slot config.SecretKey, endpoint string) ([]byte, error) {
 		if k := envKey(); len(k) > 0 {
 			return k, nil
+		}
+		if localTok, ok := config.ResolveManagedLocalTokenForURL(endpoint); ok {
+			return localTok, nil
 		}
 		if opts.Secrets != nil {
 			k, _, err := config.ResolveSecretWithFallback(
@@ -244,6 +248,9 @@ func buildRuntimeDecisionRouter(cfg config.DecisionConfig, secrets config.Secret
 			Endpoint: ep,
 			Model:    cfg.ActiveModel(),
 			Secret: func() ([]byte, error) {
+				if tok, ok := config.ResolveManagedLocalTokenForURL(ep); ok {
+					return tok, nil
+				}
 				if secrets == nil {
 					if config.IsLoopbackEndpoint(ep) {
 						return nil, nil
@@ -274,6 +281,9 @@ func buildRuntimeDecisionRouter(cfg config.DecisionConfig, secrets config.Secret
 			Model:       cfg.ActiveModel(),
 			SupportsImg: true,
 			SecretFunc: func() ([]byte, error) {
+				if tok, ok := config.ResolveManagedLocalTokenForURL(ep); ok {
+					return tok, nil
+				}
 				if secrets == nil {
 					if config.IsLoopbackEndpoint(ep) {
 						return nil, nil
@@ -304,6 +314,9 @@ func buildRuntimeDecisionRouter(cfg config.DecisionConfig, secrets config.Secret
 			Model:       cfg.ActiveModel(),
 			SupportsImg: false,
 			SecretFunc: func() ([]byte, error) {
+				if tok, ok := config.ResolveManagedLocalTokenForURL(ep); ok {
+					return tok, nil
+				}
 				if secrets == nil {
 					if config.IsLoopbackEndpoint(ep) {
 						return nil, nil
@@ -325,6 +338,50 @@ func buildRuntimeDecisionRouter(cfg config.DecisionConfig, secrets config.Secret
 	default:
 		return localFallback
 	}
+}
+
+// buildRuntimeVLMGrounder constructs an OpenAI-compatible L2 VLMResolver from persisted
+// config.Grounding and OS Keychain credentials (SecretKeyGroundingAPIKey with verified official
+// vendor fallback or port-bound managed local llama-server token). Returns nil when Grounding
+// is disabled or explicitly set to ax_only (zero screenshot uploads).
+func buildRuntimeVLMGrounder(cfg config.GroundingConfig, secrets config.SecretReader) grounding.VLMResolver {
+	if !cfg.Enabled || cfg.EffectiveMode() == config.GroundingModeAXOnly {
+		return nil
+	}
+	baseURL := strings.TrimSpace(cfg.BaseURL)
+	if baseURL == "" {
+		baseURL = config.DefaultGroundingBaseURL
+	}
+	model := strings.TrimSpace(cfg.Model)
+	if model == "" {
+		model = config.DefaultGroundingModel
+	}
+	ep := normalizeClassicEndpoint(baseURL, config.CustomProtocolOpenAI)
+	fb := config.FallbackSecretKeyForGrounding(cfg)
+	res, err := grounding.NewOpenAICompatVLMResolver(grounding.OpenAICompatVLMOptions{
+		Endpoint: ep,
+		Model:    model,
+		Secret: func() ([]byte, error) {
+			if tok, ok := config.ResolveManagedLocalTokenForURL(ep); ok {
+				return tok, nil
+			}
+			if secrets == nil {
+				if config.IsLoopbackEndpoint(ep) {
+					return nil, nil
+				}
+				return nil, config.ErrSecretStoreUnsupported
+			}
+			k, _, err := config.ResolveSecretWithFallback(secrets, config.SecretKeyGroundingAPIKey, fb)
+			if err != nil && config.IsSecretMissing(err) && config.IsLoopbackEndpoint(ep) {
+				return nil, nil
+			}
+			return k, err
+		},
+	})
+	if err != nil {
+		return nil
+	}
+	return res
 }
 
 func sameOriginHost(a, b string) bool {

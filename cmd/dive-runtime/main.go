@@ -255,6 +255,13 @@ func runClassicTask(
 		planner = op
 	}
 	decider := buildRuntimeDecisionRouter(persistedCfg.Decision, secReader)
+	vlmGrounder := buildRuntimeVLMGrounder(persistedCfg.Grounding, secReader)
+	groundingMode := ""
+	if persistedCfg.Grounding.Enabled {
+		groundingMode = string(persistedCfg.Grounding.EffectiveMode())
+	} else if persistedCfg.Grounding.Mode == config.GroundingModeAXOnly {
+		groundingMode = string(config.GroundingModeAXOnly)
+	}
 
 	var excludePIDs []int
 	if excludePID > 0 {
@@ -315,7 +322,8 @@ func runClassicTask(
 		Steps:                &ipcStepPersistence{client: client, claimGen: claim.ClaimGen},
 		ExclusionHealthy:     obsAdapter.Healthy,
 		EpochCheck:           epochCheck,
-		GroundingMode:        string(persistedCfg.Grounding.Mode),
+		GroundingMode:        groundingMode,
+		VLMGrounder:          vlmGrounder,
 		AXSnapshotFn:         axSnapshotFn,
 		// Substantive PostVerifier: checks real UI/window/digest state change, NOT timestamp-based ObservationID (Codex P1-1, ZCode P1-1).
 		PostVerifier: func(_ context.Context, before, after domain.ObservationSnapshot, _ domain.Action) (bool, string) {

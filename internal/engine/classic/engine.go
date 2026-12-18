@@ -469,14 +469,26 @@ func (e *Engine) runInternal(
 				els = e.cfg.AXElementsFn(ctx, before.ActiveWindow.PID)
 			}
 			pt := act.TargetPoint
-			gRes, gErr := grounding.ResolveTarget(ctx, e.cfg.VLMGrounder, grounding.ResolveRequest{
+			gReq := grounding.ResolveRequest{
 				Mode:              e.cfg.GroundingMode,
 				Target:            act.Summary,
 				RawPoint:          &pt,
 				Elements:          els,
 				SnapshotTruncated: axTruncated,
 				FrameJPEG:         before.EncodedJPEG,
-			})
+			}
+			if before.Layout.EncodedSize.Valid() {
+				gReq.FrameWidth = int(before.Layout.EncodedSize.Width)
+				gReq.FrameHeight = int(before.Layout.EncodedSize.Height)
+				if len(before.Layout.Tiles) == 1 {
+					if before.Layout.Tiles[0].LogicalBounds.Valid() {
+						gReq.DisplayBounds = before.Layout.Tiles[0].LogicalBounds
+					} else if before.Layout.Tiles[0].PhysicalBounds.Valid() {
+						gReq.DisplayBounds = before.Layout.Tiles[0].PhysicalBounds
+					}
+				}
+			}
+			gRes, gErr := grounding.ResolveTarget(ctx, e.cfg.VLMGrounder, gReq)
 			if gErr != nil {
 				res.Status = RunPausedRejected
 				res.Detail = gErr.Error()

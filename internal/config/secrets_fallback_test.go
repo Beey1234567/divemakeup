@@ -2,6 +2,8 @@ package config
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -124,4 +126,49 @@ func TestResolveSecretWithFallbackPrecedenceAndReuse(t *testing.T) {
 		t.Fatalf("expected dedicated planner slot to win, got matched=%q err=%v", matched2, err)
 	}
 	ZeroBytes(got2)
+
+	// 4. Grounding vendor fallback matches official HTTPS host only.
+	if got := FallbackSecretKeyForGrounding(GroundingConfig{BaseURL: "https://api.siliconflow.cn/v1"}); got != SecretKeySiliconFlowAPIKey {
+		t.Fatalf("expected SecretKeySiliconFlowAPIKey for SiliconFlow grounding URL, got %q", got)
+	}
+	if got := FallbackSecretKeyForGrounding(GroundingConfig{BaseURL: "http://127.0.0.1:11434/v1"}); got != "" {
+		t.Fatalf("expected no vendor fallback for loopback grounding URL, got %q", got)
+	}
+}
+
+func TestManagedLocalTokenFilePortBindingAndCleanup(t *testing.T) {
+	dir := t.TempDir()
+	tokPath := filepath.Join(dir, "runtime.token")
+	if err := WriteManagedLocalTokenFile(tokPath, 18492, "dive-local-secret-abc"); err != nil {
+		t.Fatalf("WriteManagedLocalTokenFile: %v", err)
+	}
+
+	// Exact loopback port match returns token.
+	got, ok := ResolveManagedLocalTokenForURLFromFile(tokPath, "http://127.0.0.1:18492/v1/chat/completions")
+	if !ok || !bytes.Equal(got, []byte("dive-local-secret-abc")) {
+		t.Fatalf("expected matching loopback port token, ok=%v len=%d", ok, len(got))
+	}
+	ZeroBytes(got)
+
+	// Different loopback port (e.g., Ollama :11434) or remote host MUST NOT receive the managed token.
+	if tok, ok := ResolveManagedLocalTokenForURLFromFile(tokPath, "http://127.0.0.1:11434/v1"); ok || len(tok) > 0 {
+		t.Fatalf("mismatched loopback port must never receive managed local token")
+	}
+	if tok, ok := ResolveManagedLocalTokenForURLFromFile(tokPath, "https://api.openai.com:18492/v1"); ok || len(tok) > 0 {
+		t.Fatalf("remote host must never receive managed local token")
+	}
+
+	// Symlink token file is rejected fail-closed.
+	symPath := filepath.Join(dir, "sym.token")
+	if err := os.Symlink(tokPath, symPath); err == nil {
+		if tok, ok := ResolveManagedLocalTokenForURLFromFile(symPath, "http://127.0.0.1:18492/v1"); ok || len(tok) > 0 {
+			t.Fatalf("symlink token file must be rejected fail-closed")
+		}
+	}
+
+	// Remove scrubs & deletes cleanly.
+	RemoveManagedLocalTokenFile(tokPath)
+	if _, err := os.Stat(tokPath); !os.IsNotExist(err) {
+		t.Fatalf("expected token file removed, stat err=%v", err)
+	}
 }

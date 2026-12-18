@@ -1,8 +1,16 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"image"
+	"image/jpeg"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -166,5 +174,61 @@ func TestResolveClassicPlannerLoopbackAllowsEmptyKeyAndRemoteFailsClosed(t *test
 		FlagModel:    "llama3",
 	}); err == nil || !strings.Contains(err.Error(), "corrupt") {
 		t.Fatalf("P2-4: expected fail-closed error for corrupt -config, got %v", err)
+	}
+}
+
+func TestBuildRuntimeVLMGrounderWiringAndLocalAuth(t *testing.T) {
+	// 1. Disabled or ax_only MUST return nil VLMResolver (zero image uploads).
+	if got := buildRuntimeVLMGrounder(config.GroundingConfig{Enabled: false, Mode: config.GroundingModeVLMOnly}, config.NewMemorySecretStore()); got != nil {
+		t.Fatalf("disabled grounding must return nil resolver")
+	}
+	if got := buildRuntimeVLMGrounder(config.GroundingConfig{Enabled: true, Mode: config.GroundingModeAXOnly}, config.NewMemorySecretStore()); got != nil {
+		t.Fatalf("ax_only grounding must return nil resolver")
+	}
+
+	// 2. Enabled grounding wires SecretKeyGroundingAPIKey (and managed local token override on matching loopback port).
+	var gotAuth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{
+				{"message": map[string]any{"content": `{"found":true,"x":500,"y":500,"confidence":0.9}`}},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	var jpegBuf bytes.Buffer
+	_ = jpeg.Encode(&jpegBuf, image.NewRGBA(image.Rect(0, 0, 1000, 500)), nil)
+
+	secrets := config.NewMemorySecretStore()
+	_ = secrets.Set(config.SecretKeyGroundingAPIKey, []byte("sk-ground-dedicated"))
+
+	res := buildRuntimeVLMGrounder(config.GroundingConfig{
+		Enabled: true,
+		Mode:    config.GroundingModeAXThenVLM,
+		BaseURL: srv.URL + "/v1",
+		Model:   "Qwen/Qwen2.5-VL-7B-Instruct",
+	}, secrets)
+	if res == nil {
+		t.Fatal("expected non-nil VLMResolver when grounding is enabled")
+	}
+	pt, conf, err := res.Resolve(context.Background(), "Save button", jpegBuf.Bytes())
+	if err != nil || pt.X != 500 || pt.Y != 250 || conf != 0.9 || gotAuth != "Bearer sk-ground-dedicated" {
+		t.Fatalf("unexpected grounding resolve: pt=%+v conf=%.2f auth=%q err=%v", pt, conf, gotAuth, err)
+	}
+
+	// 3. When a managed local token file matches the loopback port, it takes precedence over stale keys.
+	parts := strings.Split(srv.Listener.Addr().String(), ":")
+	port, _ := strconv.Atoi(parts[len(parts)-1])
+	tokPath := filepath.Join(t.TempDir(), "runtime.token")
+	if err := config.WriteManagedLocalTokenFile(tokPath, port, "dive-local-ephemeral-999"); err != nil {
+		t.Fatalf("WriteManagedLocalTokenFile: %v", err)
+	}
+	t.Setenv(config.LocalLLMTokenFileEnv, tokPath)
+	pt, _, err = res.Resolve(context.Background(), "Save button", jpegBuf.Bytes())
+	if err != nil || pt.X != 500 || gotAuth != "Bearer dive-local-ephemeral-999" {
+		t.Fatalf("expected managed local token precedence on matching port, auth=%q err=%v", gotAuth, err)
 	}
 }
