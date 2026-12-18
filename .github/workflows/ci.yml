@@ -79,7 +79,7 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-      - name: Package Linux Preview (.tar.gz, .deb, .rpm) and verify CLI
+      - name: Package Linux Preview (.tar.gz, .deb, .rpm) for amd64 & arm64 and verify CLI
         run: |
           GO_BIN="$(command -v go)"
           export GO_BIN
@@ -90,6 +90,19 @@ jobs:
           test -f dist-linux/SHA256SUMS-linux-amd64.txt
           dpkg-deb --info dist-linux/DiveMakeup-0.2.0-ci-linux-amd64-preview.deb
           rpm -qpi dist-linux/DiveMakeup-0.2.0-ci-linux-amd64-preview.rpm
+          test "$(dpkg-deb -f dist-linux/DiveMakeup-0.2.0-ci-linux-amd64-preview.deb Architecture)" = "amd64"
+          test "$(rpm -qp --qf '%{ARCH}' dist-linux/DiveMakeup-0.2.0-ci-linux-amd64-preview.rpm)" = "x86_64"
+
+          VERSION="0.2.0-ci" ARCH="arm64" OUT_DIR="dist-linux" REQUIRE_DEB=1 REQUIRE_RPM=1 ./scripts/package_linux.sh
+          test -f dist-linux/DiveMakeup-0.2.0-ci-linux-arm64-preview.tar.gz
+          test -f dist-linux/DiveMakeup-0.2.0-ci-linux-arm64-preview.deb
+          test -f dist-linux/DiveMakeup-0.2.0-ci-linux-arm64-preview.rpm
+          test -f dist-linux/SHA256SUMS-linux-arm64.txt
+          dpkg-deb --info dist-linux/DiveMakeup-0.2.0-ci-linux-arm64-preview.deb
+          rpm -qpi dist-linux/DiveMakeup-0.2.0-ci-linux-arm64-preview.rpm
+          test "$(dpkg-deb -f dist-linux/DiveMakeup-0.2.0-ci-linux-arm64-preview.deb Architecture)" = "arm64"
+          test "$(rpm -qp --qf '%{ARCH}' dist-linux/DiveMakeup-0.2.0-ci-linux-arm64-preview.rpm)" = "aarch64"
+
           mkdir -p /tmp/divemakeup-ci-linux
           tar -xzf dist-linux/DiveMakeup-0.2.0-ci-linux-amd64-preview.tar.gz -C /tmp/divemakeup-ci-linux
           LAUNCHER="/tmp/divemakeup-ci-linux/DiveMakeup-0.2.0-ci-linux-amd64-preview/dive-launcher"
