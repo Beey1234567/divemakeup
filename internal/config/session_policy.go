@@ -40,6 +40,8 @@ type SessionPolicy struct {
 	decisionVerifyMode   VerifyMode
 	decisionModel        string
 	decisionEndpoint     string
+	decisionSecretKey    SecretKey
+	decisionFallbackKey  SecretKey
 	grounding            GroundingConfig
 	speech               SpeechConfig
 	plannerEnabled       bool
@@ -144,6 +146,8 @@ func BuildSessionPolicy(in SessionPolicyInput) (SessionPolicy, error) {
 		decisionVerifyMode:   in.Config.Decision.EffectiveVerifyMode(),
 		decisionModel:        in.Config.Decision.ActiveModel(),
 		decisionEndpoint:     effectiveDecisionEndpoint(in.Config.Decision),
+		decisionSecretKey:    in.Config.Decision.ActiveSecretKey(),
+		decisionFallbackKey:  FallbackSecretKeyForDecision(in.Config.Decision),
 		grounding:            in.Config.Grounding,
 		speech:               in.Config.Speech,
 		plannerEnabled:       in.Config.Planner.Enabled,
@@ -182,26 +186,28 @@ func (p SessionPolicy) Speech() SpeechConfig           { return p.speech }
 func (p SessionPolicy) CustomAPIKeyOptional() bool {
 	return p.provider == ProviderCustom && IsLoopbackEndpoint(p.endpoint)
 }
-func (p SessionPolicy) WorkspaceID() string                { return p.workspaceID }
-func (p SessionPolicy) SecretKey() SecretKey               { return p.secretKey }
-func (p SessionPolicy) DecisionStrategy() DecisionStrategy { return p.decisionStrategy }
-func (p SessionPolicy) DecisionBackend() DecisionBackend   { return p.decisionBackend }
-func (p SessionPolicy) DecisionModel() string              { return p.decisionModel }
-func (p SessionPolicy) PlannerEnabled() bool               { return p.plannerEnabled }
-func (p SessionPolicy) PlannerProtocol() CustomProtocol    { return p.plannerProtocol }
-func (p SessionPolicy) PlannerBaseURL() string             { return p.plannerBaseURL }
-func (p SessionPolicy) PlannerModel() string               { return p.plannerModel }
-func (p SessionPolicy) ShareMode() domain.ShareMode        { return p.shareMode }
-func (p SessionPolicy) IncludeSecondaryTile() bool         { return p.includeSecondaryTile }
-func (p SessionPolicy) MicAllowed() bool                   { return p.micAllowed }
-func (p SessionPolicy) HandsFreeAllowed() bool             { return p.handsFreeAllowed }
-func (p SessionPolicy) ProtectTerminals() bool             { return p.protectTerminals }
-func (p SessionPolicy) MaxJPEGBytes() int                  { return p.maxJPEGBytes }
-func (p SessionPolicy) MaxSessionDuration() time.Duration  { return p.maxSessionDuration }
-func (p SessionPolicy) SoftCostWarningUSD() float64        { return p.softCostWarningUSD }
-func (p SessionPolicy) HardCostLimitUSD() float64          { return p.hardCostLimitUSD }
-func (p SessionPolicy) PolicyHash() string                 { return p.policyHash }
-func (p SessionPolicy) ScreenSharingAllowed() bool         { return p.shareMode != domain.ShareDisabled }
+func (p SessionPolicy) WorkspaceID() string                  { return p.workspaceID }
+func (p SessionPolicy) SecretKey() SecretKey                 { return p.secretKey }
+func (p SessionPolicy) DecisionStrategy() DecisionStrategy   { return p.decisionStrategy }
+func (p SessionPolicy) DecisionBackend() DecisionBackend     { return p.decisionBackend }
+func (p SessionPolicy) DecisionModel() string                { return p.decisionModel }
+func (p SessionPolicy) DecisionSecretKey() SecretKey         { return p.decisionSecretKey }
+func (p SessionPolicy) DecisionFallbackSecretKey() SecretKey { return p.decisionFallbackKey }
+func (p SessionPolicy) PlannerEnabled() bool                 { return p.plannerEnabled }
+func (p SessionPolicy) PlannerProtocol() CustomProtocol      { return p.plannerProtocol }
+func (p SessionPolicy) PlannerBaseURL() string               { return p.plannerBaseURL }
+func (p SessionPolicy) PlannerModel() string                 { return p.plannerModel }
+func (p SessionPolicy) ShareMode() domain.ShareMode          { return p.shareMode }
+func (p SessionPolicy) IncludeSecondaryTile() bool           { return p.includeSecondaryTile }
+func (p SessionPolicy) MicAllowed() bool                     { return p.micAllowed }
+func (p SessionPolicy) HandsFreeAllowed() bool               { return p.handsFreeAllowed }
+func (p SessionPolicy) ProtectTerminals() bool               { return p.protectTerminals }
+func (p SessionPolicy) MaxJPEGBytes() int                    { return p.maxJPEGBytes }
+func (p SessionPolicy) MaxSessionDuration() time.Duration    { return p.maxSessionDuration }
+func (p SessionPolicy) SoftCostWarningUSD() float64          { return p.softCostWarningUSD }
+func (p SessionPolicy) HardCostLimitUSD() float64            { return p.hardCostLimitUSD }
+func (p SessionPolicy) PolicyHash() string                   { return p.policyHash }
+func (p SessionPolicy) ScreenSharingAllowed() bool           { return p.shareMode != domain.ShareDisabled }
 
 // WithEpoch derives a new immutable SessionPolicy advancing monotonically to nextEpoch
 // without altering any authorized privacy, provider, or display-sharing boundaries.

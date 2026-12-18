@@ -52,6 +52,19 @@ SIGNING_ID="${APPLE_SIGNING_IDENTITY:-}"
 SIGNING_KEYCHAIN="${APPLE_SIGNING_KEYCHAIN:-}"
 REQUIRE_SIGNING="${REQUIRE_SIGNING:-0}"
 REQUIRE_NOTARIZATION="${REQUIRE_NOTARIZATION:-0}"
+BUNDLE_MODE="${BUNDLE_MODE:-thin}"
+case "$BUNDLE_MODE" in
+  thin|bundled) ;;
+  *)
+    echo "FAIL: unsupported BUNDLE_MODE '$BUNDLE_MODE' (expected thin or bundled)" >&2
+    exit 1
+    ;;
+esac
+LOCAL_LLM_DIR="${LOCAL_LLM_DIR:-}"
+FLAVOR_SUFFIX=""
+if [[ "$BUNDLE_MODE" == "bundled" ]]; then
+  FLAVOR_SUFFIX="-bundled"
+fi
 IS_DARWIN=0
 if [[ "$(uname -s)" == "Darwin" ]]; then
   IS_DARWIN=1
@@ -137,7 +150,7 @@ MACOS_DIR="${APP_DIR}/Contents/MacOS"
 RES_DIR="${APP_DIR}/Contents/Resources"
 mkdir -p "$MACOS_DIR" "$RES_DIR"
 
-echo "=== Packaging Dive Makeup ${VERSION} (CFBundleShortVersionString=${SHORT_VERSION}) for darwin/${ARCH} ==="
+echo "=== Packaging Dive Makeup ${VERSION} (${BUNDLE_MODE}, CFBundleShortVersionString=${SHORT_VERSION}) for darwin/${ARCH} ==="
 
 if [[ ! -f packaging/assets/AppIcon.icns ]]; then
   "$GO" run ./scripts/gen_icons.go
@@ -145,6 +158,27 @@ fi
 cp packaging/assets/AppIcon.icns "${RES_DIR}/AppIcon.icns"
 if [[ -f LICENSE ]]; then cp LICENSE "${RES_DIR}/LICENSE"; fi
 if [[ -f THIRD_PARTY_NOTICES.md ]]; then cp THIRD_PARTY_NOTICES.md "${RES_DIR}/THIRD_PARTY_NOTICES.md"; fi
+
+if [[ "$BUNDLE_MODE" == "bundled" ]]; then
+  if [[ -z "$LOCAL_LLM_DIR" || ! -d "$LOCAL_LLM_DIR" ]]; then
+    echo "FAIL: BUNDLE_MODE=bundled requires LOCAL_LLM_DIR containing bin/llama-server and models/*.gguf (run ./scripts/fetch_local_llm_bundle.sh first)" >&2
+    exit 1
+  fi
+  if [[ ! -f "${LOCAL_LLM_DIR}/bin/llama-server" ]] || ! compgen -G "${LOCAL_LLM_DIR}/models/*.gguf" >/dev/null; then
+    echo "FAIL: LOCAL_LLM_DIR (${LOCAL_LLM_DIR}) must contain bin/llama-server and at least one models/*.gguf file" >&2
+    exit 1
+  fi
+  echo "  -> Staging bundled local LLM runtime & preloaded models into Contents/Resources/local-llm"
+  mkdir -p "${RES_DIR}/local-llm/bin" "${RES_DIR}/local-llm/models"
+  cp -R "${LOCAL_LLM_DIR}/bin/." "${RES_DIR}/local-llm/bin/"
+  cp -R "${LOCAL_LLM_DIR}/models/." "${RES_DIR}/local-llm/models/"
+  if [[ -d "${LOCAL_LLM_DIR}/licenses" ]]; then
+    mkdir -p "${RES_DIR}/local-llm/licenses"
+    cp -R "${LOCAL_LLM_DIR}/licenses/." "${RES_DIR}/local-llm/licenses/"
+  fi
+  chmod 0755 "${RES_DIR}/local-llm/bin/llama-server"
+  printf '{"flavor":"bundled","version":"%s","os":"darwin","arch":"%s"}\n' "$VERSION" "$ARCH" > "${RES_DIR}/local-llm/local-llm-manifest.json"
+fi
 
 sed \
   -e "s|__VERSION__|${SHORT_VERSION}|g" \
@@ -193,6 +227,14 @@ if [[ "$IS_DARWIN" -eq 1 ]]; then
 
   if [[ "$SIGNED_DEV_ID" -eq 1 ]]; then
     echo "  -> Developer ID bottom-up signing (Hardened Runtime + least-privilege entitlements)"
+    if [[ "$BUNDLE_MODE" == "bundled" && -d "${RES_DIR}/local-llm/bin" ]]; then
+      while IFS= read -r -d '' f; do
+        run_codesign --force --options runtime --timestamp \
+          --entitlements "$ENT_BASE" \
+          --sign "$SIGNING_ID" \
+          "$f"
+      done < <(find "${RES_DIR}/local-llm/bin" -type f \( -perm -111 -o -name '*.dylib' -o -name '*.so' \) -print0)
+    fi
     run_codesign --force --options runtime --timestamp \
       --identifier "com.webcasa.divemakeup.dive" \
       --entitlements "$ENT_DIVE" \
@@ -212,6 +254,11 @@ if [[ "$IS_DARWIN" -eq 1 ]]; then
       "$APP_DIR"
   else
     echo "  -> Ad-hoc bottom-up signing (development build; set APPLE_SIGNING_IDENTITY for release)"
+    if [[ "$BUNDLE_MODE" == "bundled" && -d "${RES_DIR}/local-llm/bin" ]]; then
+      while IFS= read -r -d '' f; do
+        codesign --force --entitlements "$ENT_BASE" --sign - "$f"
+      done < <(find "${RES_DIR}/local-llm/bin" -type f \( -perm -111 -o -name '*.dylib' -o -name '*.so' \) -print0)
+    fi
     codesign --force --identifier "com.webcasa.divemakeup.dive" --entitlements "$ENT_DIVE" --sign - "${MACOS_DIR}/dive"
     for spec in "${HELPER_TARGETS[@]}"; do
       IFS=':' read -r bin ident ent <<<"$spec"
@@ -262,7 +309,7 @@ if [[ "$REQUIRE_NOTARIZATION" == "1" && "$NOTARIZED" -ne 1 ]]; then
   exit 1
 fi
 
-TAR_NAME="DiveMakeup-${VERSION}-darwin-${ARCH}${SUFFIX}.app.tar.gz"
+TAR_NAME="DiveMakeup-${VERSION}-darwin-${ARCH}${FLAVOR_SUFFIX}${SUFFIX}.app.tar.gz"
 tar -C "$WORK_DIR" -czf "${OUT_ABS}/${TAR_NAME}" "DiveMakeup.app"
 echo "  -> Wrote ${OUT_ABS}/${TAR_NAME}"
 
@@ -274,7 +321,7 @@ if [[ "$IS_DARWIN" -eq 1 ]] && command -v hdiutil >/dev/null 2>&1; then
   ditto "$APP_DIR" "${DMG_STAGE}/DiveMakeup.app"
   ln -s /Applications "${DMG_STAGE}/Applications"
 
-  DMG_NAME="DiveMakeup-${VERSION}-darwin-${ARCH}${SUFFIX}.dmg"
+  DMG_NAME="DiveMakeup-${VERSION}-darwin-${ARCH}${FLAVOR_SUFFIX}${SUFFIX}.dmg"
   DMG_PATH="${OUT_ABS}/${DMG_NAME}"
   rm -f "$DMG_PATH"
   hdiutil create \
@@ -300,15 +347,16 @@ if [[ "$IS_DARWIN" -eq 1 ]] && command -v hdiutil >/dev/null 2>&1; then
 fi
 
 # Emit SHA256SUMS strictly AFTER signing, notarization, and stapling finish.
-SUM_FILE="${OUT_ABS}/SHA256SUMS-darwin-${ARCH}.txt"
+SUM_NAME="SHA256SUMS-darwin-${ARCH}${FLAVOR_SUFFIX}.txt"
+SUM_FILE="${OUT_ABS}/${SUM_NAME}"
 : > "$SUM_FILE"
 (
   cd "$OUT_ABS"
   for art in "${ARTIFACTS[@]}"; do
     if command -v shasum >/dev/null 2>&1; then
-      LC_ALL=C shasum -a 256 "$art" >> "SHA256SUMS-darwin-${ARCH}.txt"
+      LC_ALL=C shasum -a 256 "$art" >> "$SUM_NAME"
     else
-      sha256sum "$art" >> "SHA256SUMS-darwin-${ARCH}.txt"
+      sha256sum "$art" >> "$SUM_NAME"
     fi
   done
 )

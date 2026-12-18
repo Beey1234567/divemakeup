@@ -66,6 +66,15 @@ func (s *SecretStore) clearHasCache(key config.SecretKey) {
 	s.cacheMu.Unlock()
 }
 
+// InvalidateCache clears all cached non-sensitive key existence booleans so subsequent Has()
+// queries re-verify directly against the OS credential store (e.g., after Keychain unlock or
+// reopening Control Center).
+func (s *SecretStore) InvalidateCache() {
+	s.cacheMu.Lock()
+	clear(s.hasCache)
+	s.cacheMu.Unlock()
+}
+
 // ServiceID returns the stable OS credential store service name.
 func (s *SecretStore) ServiceID() string { return s.serviceID }
 

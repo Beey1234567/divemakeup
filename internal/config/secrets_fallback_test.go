@@ -15,6 +15,11 @@ func TestVendorFallbackSecretKeyForURLStrictHostMatching(t *testing.T) {
 		{"https://generativelanguage.googleapis.com/v1beta", SecretKeyGeminiAPIKey},
 		{"https://dashscope.aliyuncs.com/compatible-mode/v1", SecretKeyQwenAPIKey},
 		{"https://dashscope-intl.aliyuncs.com/compatible-mode/v1", SecretKeyQwenAPIKey},
+		{"https://api.deepseek.com/v1", SecretKeyDeepSeekAPIKey},
+		{"https://api.anthropic.com/v1", SecretKeyAnthropicAPIKey},
+		{"https://openrouter.ai/api/v1", SecretKeyOpenRouterAPIKey},
+		{"https://api.groq.com/openai/v1", SecretKeyGroqAPIKey},
+		{"https://api.siliconflow.cn/v1", SecretKeySiliconFlowAPIKey},
 		// Strictly rejected: plain HTTP, userinfo, non-443 explicit port, trailing dot, query/fragment, subdomain spoofs, third-party & loopback hosts.
 		{"http://api.openai.com/v1", ""},
 		{"https://user:pass@api.openai.com/v1", ""},
@@ -24,8 +29,7 @@ func TestVendorFallbackSecretKeyForURLStrictHostMatching(t *testing.T) {
 		{"https://api.openai.com/v1#frag", ""},
 		{"https://api.openai.com.evil.example/v1", ""},
 		{"https://evil-api.openai.com/v1", ""},
-		{"https://api.deepseek.com/v1", ""},
-		{"https://api.anthropic.com/v1", ""},
+		{"https://proxy.thirdparty.example/v1", ""},
 		{"http://127.0.0.1:11434/v1", ""},
 		{"", ""},
 	}
@@ -94,9 +98,21 @@ func TestResolveSecretWithFallbackPrecedenceAndReuse(t *testing.T) {
 		t.Fatalf("expected HasSecretWithFallback to match vendor slot, ok=%v matched=%q err=%v", ok, hasMatched, err)
 	}
 
-	// 2. Third-party host gets NO vendor fallback.
+	// 2. Different official vendor host gets ONLY its own vendor slot (never OpenAI!).
 	if _, _, err := ResolveSecretWithFallback(store, SecretKeyPlannerAPIKey, VendorFallbackSecretKeyForURL("https://api.deepseek.com/v1")); !IsSecretMissing(err) {
-		t.Fatalf("third-party host must not inherit OpenAI key, got err=%v", err)
+		t.Fatalf("DeepSeek host must not inherit OpenAI key, got err=%v", err)
+	}
+	if err := store.Set(SecretKeyDeepSeekAPIKey, []byte("vendor-deepseek-secret")); err != nil {
+		t.Fatal(err)
+	}
+	if dsGot, dsMatched, err := ResolveSecretWithFallback(store, SecretKeyPlannerAPIKey, VendorFallbackSecretKeyForURL("https://api.deepseek.com/v1")); err != nil || dsMatched != SecretKeyDeepSeekAPIKey || !bytes.Equal(dsGot, []byte("vendor-deepseek-secret")) {
+		t.Fatalf("DeepSeek host should reuse SecretKeyDeepSeekAPIKey, got matched=%q err=%v", dsMatched, err)
+	} else {
+		ZeroBytes(dsGot)
+	}
+	// Unknown third-party host gets NO vendor fallback at all.
+	if _, _, err := ResolveSecretWithFallback(store, SecretKeyPlannerAPIKey, VendorFallbackSecretKeyForURL("https://proxy.thirdparty.example/v1")); !IsSecretMissing(err) {
+		t.Fatalf("unknown third-party host must not inherit any vendor key, got err=%v", err)
 	}
 
 	// 3. Dedicated role slot always wins over vendor fallback.

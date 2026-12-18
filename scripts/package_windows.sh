@@ -51,24 +51,61 @@ mkdir -p "$OUT_DIR"
 # Handle both relative and absolute OUT_DIR safely (Codex 7.3 P2).
 OUT_ABS="$(cd "$OUT_DIR" && pwd)"
 PUBLISHER="${MSIX_PUBLISHER:-CN=WebCasa}"
+BUNDLE_MODE="${BUNDLE_MODE:-thin}"
+case "$BUNDLE_MODE" in
+  thin|bundled) ;;
+  *)
+    echo "FAIL: unsupported BUNDLE_MODE '$BUNDLE_MODE' (expected thin or bundled)" >&2
+    exit 1
+    ;;
+esac
+LOCAL_LLM_DIR="${LOCAL_LLM_DIR:-}"
+FLAVOR_SUFFIX=""
+if [[ "$BUNDLE_MODE" == "bundled" ]]; then
+  FLAVOR_SUFFIX="-bundled"
+fi
 
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf -- "$WORK_DIR"' EXIT
 
-STAGE_NAME="DiveMakeup-${VERSION}-windows-${ARCH}"
+STAGE_NAME="DiveMakeup-${VERSION}-windows-${ARCH}${FLAVOR_SUFFIX}"
 STAGE_DIR="${WORK_DIR}/${STAGE_NAME}"
 mkdir -p "${STAGE_DIR}/Assets"
 
-echo "=== Packaging Dive Makeup ${VERSION} (MSIX=${MSIX_VERSION}) for windows/${ARCH} (CGO_ENABLED=0) ==="
+echo "=== Packaging Dive Makeup ${VERSION} (${BUNDLE_MODE}, MSIX=${MSIX_VERSION}) for windows/${ARCH} (CGO_ENABLED=0) ==="
 
-if [[ ! -f packaging/assets/StoreLogo.png ]]; then
+if [[ ! -f packaging/assets/StoreLogo.png || ! -f packaging/assets/AppIcon.ico \
+   || ! -f "cmd/dive/rsrc_windows_${ARCH}.syso" \
+   || ! -f "cmd/dive-launcher/rsrc_windows_${ARCH}.syso" \
+   || ! -f "cmd/dive-approval/rsrc_windows_${ARCH}.syso" ]]; then
   "$GO" run ./scripts/gen_icons.go
 fi
 cp packaging/assets/StoreLogo.png \
    packaging/assets/Square44x44Logo.png \
    packaging/assets/Square150x150Logo.png \
    packaging/assets/Wide310x150Logo.png \
+   packaging/assets/AppIcon.ico \
    "${STAGE_DIR}/Assets/"
+
+if [[ "$BUNDLE_MODE" == "bundled" ]]; then
+  if [[ -z "$LOCAL_LLM_DIR" || ! -d "$LOCAL_LLM_DIR" ]]; then
+    echo "FAIL: BUNDLE_MODE=bundled requires LOCAL_LLM_DIR containing bin/llama-server.exe and models/*.gguf" >&2
+    exit 1
+  fi
+  if [[ ! -f "${LOCAL_LLM_DIR}/bin/llama-server.exe" ]] || ! compgen -G "${LOCAL_LLM_DIR}/models/*.gguf" >/dev/null; then
+    echo "FAIL: LOCAL_LLM_DIR (${LOCAL_LLM_DIR}) must contain bin/llama-server.exe and models/*.gguf" >&2
+    exit 1
+  fi
+  echo "  -> Staging bundled local LLM runtime & preloaded models into local-llm/"
+  mkdir -p "${STAGE_DIR}/local-llm/bin" "${STAGE_DIR}/local-llm/models"
+  cp -R "${LOCAL_LLM_DIR}/bin/." "${STAGE_DIR}/local-llm/bin/"
+  cp -R "${LOCAL_LLM_DIR}/models/." "${STAGE_DIR}/local-llm/models/"
+  if [[ -d "${LOCAL_LLM_DIR}/licenses" ]]; then
+    mkdir -p "${STAGE_DIR}/local-llm/licenses"
+    cp -R "${LOCAL_LLM_DIR}/licenses/." "${STAGE_DIR}/local-llm/licenses/"
+  fi
+  printf '{"flavor":"bundled","version":"%s","os":"windows","arch":"%s"}\n' "$VERSION" "$ARCH" > "${STAGE_DIR}/local-llm/local-llm-manifest.json"
+fi
 
 # Render AppxManifest.xml via XML DOM (safe against special characters in Publisher; Codex 7.3 P1).
 python3 - packaging/windows/AppxManifest.xml.tmpl "${STAGE_DIR}/AppxManifest.xml" "$PUBLISHER" "$MSIX_VERSION" "$MSIX_ARCH" <<'PY'
@@ -136,14 +173,15 @@ else
 fi
 
 echo "  -> Wrote ${ZIP_PATH}"
-SUM_FILE="${OUT_ABS}/SHA256SUMS-windows-${ARCH}.txt"
+SUM_NAME="SHA256SUMS-windows-${ARCH}${FLAVOR_SUFFIX}.txt"
+SUM_FILE="${OUT_ABS}/${SUM_NAME}"
 : > "$SUM_FILE"
 (
   cd "$OUT_ABS"
   if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum "$ZIP_NAME" > "SHA256SUMS-windows-${ARCH}.txt"
+    sha256sum "$ZIP_NAME" > "$SUM_NAME"
   else
-    LC_ALL=C shasum -a 256 "$ZIP_NAME" > "SHA256SUMS-windows-${ARCH}.txt"
+    LC_ALL=C shasum -a 256 "$ZIP_NAME" > "$SUM_NAME"
   fi
 )
 cat "$SUM_FILE"

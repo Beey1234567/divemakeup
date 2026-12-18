@@ -1206,27 +1206,11 @@ func policyDependsOnSecretKey(pol config.SessionPolicy, key config.SecretKey) bo
 		}
 	}
 	if pol.DecisionStrategy() != config.DecisionStrategyLocalOnly && pol.DecisionBackend() != config.DecisionBackendLocal {
-		switch pol.DecisionBackend() {
-		case config.DecisionBackendGemini:
-			if key == config.SecretKeyDecisionGeminiAPIKey || key == config.SecretKeyGeminiAPIKey {
-				return true
-			}
-		case config.DecisionBackendClef:
-			if key == config.SecretKeyDecisionClefAPIKey {
-				return true
-			}
-		case config.DecisionBackendStructured:
-			if key == config.SecretKeyDecisionCustomAPIKey || key == config.SecretKeyOpenAIAPIKey || key == config.SecretKeyGeminiAPIKey || key == config.SecretKeyQwenAPIKey {
-				return true
-			}
-		case config.DecisionBackendOpenAI:
-			if key == config.SecretKeyDecisionOpenAIAPIKey || key == config.SecretKeyOpenAIAPIKey {
-				return true
-			}
-		case config.DecisionBackendJev:
-			if key == config.SecretKeyDecisionJevAPIKey || key == config.SecretKeyOpenAIAPIKey || key == config.SecretKeyGeminiAPIKey || key == config.SecretKeyQwenAPIKey {
-				return true
-			}
+		if dsk := pol.DecisionSecretKey(); dsk != "" && key == dsk {
+			return true
+		}
+		if fb := pol.DecisionFallbackSecretKey(); fb != "" && key == fb {
+			return true
 		}
 	}
 	return false
@@ -1238,6 +1222,14 @@ func (c *SessionCore) HasAPIKey(key config.SecretKey) (bool, error) {
 		return false, config.ErrSecretStoreUnsupported
 	}
 	return c.secrets.Has(key)
+}
+
+// InvalidateSecretCache clears any cached Keychain existence booleans so subsequent HasAPIKey calls
+// re-query the OS credential store directly (e.g., after macOS runloop starts or Keychain unlocks).
+func (c *SessionCore) InvalidateSecretCache() {
+	if inv, ok := c.secrets.(interface{ InvalidateCache() }); ok {
+		inv.InvalidateCache()
+	}
 }
 
 // SaveConfig validates and atomically persists newCfg inside the serialized lifecycle gate (Pi P1-2, P1-3):

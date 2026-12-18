@@ -136,6 +136,113 @@ func (sec *V041ControlSection) CancelPendingUpdateCheck() {
 	}
 }
 
+func v041Text(lang Language, key string) string {
+	type tr struct{ zh, tw, en, ja, de, ko, es, fr string }
+	dict := map[string]tr{
+		"defaults_restored": {
+			zh: "已恢复默认全局快捷键（点击“保存更改”生效）",
+			tw: "已恢復預設全域快速鍵（點擊「儲存變更」生效）",
+			en: "Defaults restored (click Save Changes to apply)",
+			ja: "デフォルトのショートカットを復元しました（「変更を保存」で適用）",
+			de: "Standardkürzel wiederhergestellt (Änderungen speichern zum Anwenden)",
+			ko: "기본 단축키가 복원되었습니다(변경 사항 저장을 눌러 적용)",
+			es: "Atajos predeterminados restaurados (haz clic en Guardar cambios)",
+			fr: "Raccourcis par défaut restaurés (cliquez sur Enregistrer)",
+		},
+		"reset_btn": {
+			zh: "恢复默认", tw: "恢復預設", en: "Reset Defaults", ja: "初期値に戻す",
+			de: "Zurücksetzen", ko: "기본값 복원", es: "Restablecer", fr: "Réinitialiser",
+		},
+		"stop_not_empty": {
+			zh: "紧急停止快捷键不可清空，已自动恢复默认组合。",
+			tw: "緊急停止快速鍵不可清空，已自動恢復預設組合。",
+			en: "Emergency Stop cannot be empty; restored default shortcut.",
+			ja: "緊急停止ショートカットは空にできないため、デフォルトに戻しました。",
+			de: "Not-Aus-Kürzel darf nicht leer sein; Standard wiederhergestellt.",
+			ko: "긴급 중지 단축키는 비울 수 없어 기본값으로 복원되었습니다.",
+			es: "La parada de emergencia no puede estar vacía; se restauró el valor predeterminado.",
+			fr: "Le raccourci d'arrêt d'urgence ne peut pas être vide ; valeur par défaut restaurée.",
+		},
+		"shortcut_hint": {
+			zh: "点击右侧快捷键框即可录制自定义按键（录制期间自动暂停现有全局快捷键并拦截系统保留键冲突）。",
+			tw: "點擊右側快速鍵框即可錄製自訂按鍵（錄製期間自動暫停現有全域快速鍵並攔截系統保留鍵衝突）。",
+			en: "Click a shortcut box to record a custom binding (active shortcuts pause while recording).",
+			ja: "右のショートカット欄をクリックしてカスタムキーを登録します（登録中は既存のグローバルキーを一時停止）。",
+			de: "Klicke auf ein Kürzelfeld, um eine eigene Kombination aufzunehmen (aktive Kürzel pausieren dabei).",
+			ko: "오른쪽 단축키 상자를 클릭해 사용자 지정 키를 녹화하세요(녹화 중 기존 전역 단축키 일시 중지).",
+			es: "Haz clic en un campo de atajo para grabar una combinación (los atajos activos se pausan).",
+			fr: "Cliquez sur un champ de raccourci pour enregistrer une combinaison (raccourcis actifs en pause).",
+		},
+		"updates_title": {
+			zh: "软件更新", tw: "軟體更新", en: "Software updates", ja: "ソフトウェア更新",
+			de: "Software-Updates", ko: "소프트웨어 업데이트", es: "Actualizaciones", fr: "Mises à jour",
+		},
+		"updates_desc": {
+			zh: "只在你点击时联网检查，后台不会上传或下载任何内容。",
+			tw: "只在你點擊時連網檢查，背景不會上傳或下載任何內容。",
+			en: "Checks GitHub only when you click. Nothing runs in the background.",
+			ja: "クリックした時のみ GitHub を確認します。バックグラウンド通信は行いません。",
+			de: "Prüft GitHub nur auf Klick. Im Hintergrund läuft nichts.",
+			ko: "클릭할 때만 GitHub를 확인하며 백그라운드에서 실행되지 않습니다.",
+			es: "Comprueba GitHub solo al hacer clic. Nada se ejecuta en segundo plano.",
+			fr: "Vérifie GitHub uniquement lorsque vous cliquez. Rien ne tourne en arrière-plan.",
+		},
+		"check_updates": {
+			zh: "检查更新", tw: "檢查更新", en: "Check for Updates", ja: "更新を確認",
+			de: "Nach Updates suchen", ko: "업데이트 확인", es: "Buscar actualizaciones", fr: "Vérifier les mises à jour",
+		},
+		"checking": {
+			zh: "检查中...", tw: "檢查中...", en: "Checking...", ja: "確認中...",
+			de: "Prüfe...", ko: "확인 중...", es: "Comprobando...", fr: "Vérification...",
+		},
+		"open_release": {
+			zh: "前往下载", tw: "前往下載", en: "Open Release", ja: "リリースを開く",
+			de: "Release öffnen", ko: "릴리스 열기", es: "Abrir versión", fr: "Ouvrir la version",
+		},
+		"check_failed": {
+			zh: "检查失败：", tw: "檢查失敗：", en: "Check failed: ", ja: "確認に失敗：",
+			de: "Prüfung fehlgeschlagen: ", ko: "확인 실패: ", es: "Error al comprobar: ", fr: "Échec de la vérification : ",
+		},
+		"update_avail_fmt": {
+			zh: "发现新版本 v%s（当前 v%s），下载后请核对 SHA256SUMS。",
+			tw: "發現新版本 v%s（目前 v%s），下載後請核對 SHA256SUMS。",
+			en: "Update available: v%s (current v%s). Verify SHA256SUMS before replacing.",
+			ja: "新しいバージョン v%s が利用可能です（現在 v%s）。置換前に SHA256SUMS を確認してください。",
+			de: "Update verfügbar: v%s (aktuell v%s). Vor dem Ersetzen SHA256SUMS prüfen.",
+			ko: "새 버전 v%s 사용 가능(현재 v%s). 교체 전 SHA256SUMS를 확인하세요.",
+			es: "Actualización disponible: v%s (actual v%s). Verifica SHA256SUMS antes de reemplazar.",
+			fr: "Mise à jour disponible : v%s (actuelle v%s). Vérifiez SHA256SUMS avant de remplacer.",
+		},
+		"up_to_date_fmt": {
+			zh: "已是最新版本（v%s）", tw: "已是最新版本（v%s）", en: "Up to date (v%s)",
+			ja: "最新バージョンです（v%s）", de: "Auf dem neuesten Stand (v%s)",
+			ko: "최신 버전입니다 (v%s)", es: "Actualizado (v%s)", fr: "À jour (v%s)",
+		},
+	}
+	v, ok := dict[key]
+	if !ok {
+		return key
+	}
+	switch lang {
+	case LangZH:
+		return v.zh
+	case LangZHTW:
+		return v.tw
+	case LangJA:
+		return v.ja
+	case LangDE:
+		return v.de
+	case LangKO:
+		return v.ko
+	case LangES:
+		return v.es
+	case LangFR:
+		return v.fr
+	default:
+		return v.en
+	}
+}
+
 func (sec *V041ControlSection) resetDefaultShortcuts(lang Language) {
 	if sec == nil {
 		return
@@ -143,11 +250,7 @@ func (sec *V041ControlSection) resetDefaultShortcuts(lang Language) {
 	sec.TogglePTTShortcut.Set(parseShortcutOrDefault(config.DefaultTogglePTTHotkey, config.DefaultTogglePTTHotkey))
 	sec.EmergencyStopShortcut.Set(parseShortcutOrDefault(config.DefaultEmergencyStopHotkey, config.DefaultEmergencyStopHotkey))
 	sec.ShortcutStatusError.Set(false)
-	if lang == LangZH || lang == LangZHTW {
-		sec.ShortcutStatusText.Set("已恢复默认全局快捷键（点击“保存更改”生效）")
-	} else {
-		sec.ShortcutStatusText.Set("Defaults restored (click Save Changes to apply)")
-	}
+	sec.ShortcutStatusText.Set(v041Text(lang, "defaults_restored"))
 }
 
 func renderInteractiveShortcutsCard(state *SettingsState, c Copy) {
@@ -159,12 +262,7 @@ func renderInteractiveShortcutsCard(state *SettingsState, c Copy) {
 		return
 	}
 	lang := state.Lang.Get()
-	isZH := lang == LangZH || lang == LangZHTW
-
-	resetLabel := "Reset Defaults"
-	if isZH {
-		resetLabel = "恢复默认"
-	}
+	resetLabel := v041Text(lang, "reset_btn")
 
 	onRec := func(recording bool) {
 		if sec.OnShortcutRecording != nil {
@@ -227,11 +325,7 @@ func renderInteractiveShortcutsCard(state *SettingsState, c Copy) {
 				if sec.EmergencyStopShortcut.Get().IsZero() {
 					sec.EmergencyStopShortcut.Set(parseShortcutOrDefault(config.DefaultEmergencyStopHotkey, config.DefaultEmergencyStopHotkey))
 					sec.ShortcutStatusError.Set(true)
-					if isZH {
-						sec.ShortcutStatusText.Set("紧急停止快捷键不可清空，已自动恢复默认组合。")
-					} else {
-						sec.ShortcutStatusText.Set("Emergency Stop cannot be empty; restored default shortcut.")
-					}
+					sec.ShortcutStatusText.Set(v041Text(lang, "stop_not_empty"))
 					return
 				}
 				sec.ShortcutStatusText.Set("")
@@ -245,10 +339,7 @@ func renderInteractiveShortcutsCard(state *SettingsState, c Copy) {
 		ui.Dynamic(func() {
 			msg := strings.TrimSpace(sec.ShortcutStatusText.Get())
 			if msg == "" {
-				hint := "Click a shortcut box to record a custom binding (active shortcuts pause while recording)."
-				if isZH {
-					hint = "点击右侧快捷键框即可录制自定义按键（录制期间自动暂停现有全局快捷键并拦截系统保留键冲突）。"
-				}
+				hint := v041Text(lang, "shortcut_hint")
 				ui.Text(hint).Style(styleMutedCaption, style.Grow(1))
 				return
 			}
@@ -272,20 +363,11 @@ func renderAboutUpdateCard(ctx *ui.Context, state *SettingsState, openURL func(s
 		return
 	}
 	lang := state.Lang.Get()
-	isZH := lang == LangZH || lang == LangZHTW
-
-	title := "Software updates"
-	desc := "Checks GitHub only when you click. Nothing runs in the background."
-	btnLabel := "Check for Updates"
-	checkingLabel := "Checking..."
-	openRelLabel := "Open Release"
-	if isZH {
-		title = "软件更新"
-		desc = "只在你点击时联网检查，后台不会上传或下载任何内容。"
-		btnLabel = "检查更新"
-		checkingLabel = "检查中..."
-		openRelLabel = "前往下载"
-	}
+	title := v041Text(lang, "updates_title")
+	desc := v041Text(lang, "updates_desc")
+	btnLabel := v041Text(lang, "check_updates")
+	checkingLabel := v041Text(lang, "checking")
+	openRelLabel := v041Text(lang, "open_release")
 
 	post := func(fn func()) {
 		if ctx != nil {
@@ -347,27 +429,15 @@ func renderAboutUpdateCard(ctx *ui.Context, state *SettingsState, openURL func(s
 							}
 							if res.Error != "" {
 								sec.UpdateStatusError.Set(true)
-								if isZH {
-									sec.UpdateStatusText.Set("检查失败：" + res.Error)
-								} else {
-									sec.UpdateStatusText.Set("Check failed: " + res.Error)
-								}
+								sec.UpdateStatusText.Set(v041Text(lang, "check_failed") + res.Error)
 								return
 							}
 							sec.UpdateStatusError.Set(false)
 							if res.UpdateAvail {
 								sec.UpdateReleaseURL.Set(res.ReleaseURL)
-								if isZH {
-									sec.UpdateStatusText.Set(fmt.Sprintf("发现新版本 v%s（当前 v%s），下载后请核对 SHA256SUMS。", res.LatestVersion, res.CurrentVersion))
-								} else {
-									sec.UpdateStatusText.Set(fmt.Sprintf("Update available: v%s (current v%s). Verify SHA256SUMS before replacing.", res.LatestVersion, res.CurrentVersion))
-								}
+								sec.UpdateStatusText.Set(fmt.Sprintf(v041Text(lang, "update_avail_fmt"), res.LatestVersion, res.CurrentVersion))
 							} else {
-								if isZH {
-									sec.UpdateStatusText.Set(fmt.Sprintf("已是最新版本（v%s）", res.CurrentVersion))
-								} else {
-									sec.UpdateStatusText.Set(fmt.Sprintf("Up to date (v%s)", res.CurrentVersion))
-								}
+								sec.UpdateStatusText.Set(fmt.Sprintf(v041Text(lang, "up_to_date_fmt"), res.CurrentVersion))
 							}
 						})
 					}()

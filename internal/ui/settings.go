@@ -41,6 +41,7 @@ const (
 	ModelsSubGrounding
 	ModelsSubPlanner
 	ModelsSubSpeech
+	ModelsSubLocalEngine
 	ModelsSubKeys
 )
 
@@ -60,35 +61,42 @@ type CustomModelPreset struct {
 	Model    string
 }
 
-// CustomModelPresets returns the 5 built-in quick presets for OpenAI/Anthropic-compatible endpoints.
+// CustomModelPresets returns the built-in quick presets for OpenAI/Anthropic-compatible endpoints (verified 2026 IDs).
 func CustomModelPresets(c Copy) []CustomModelPreset {
 	return []CustomModelPreset{
-		{ID: "openai", Label: "OpenAI", Protocol: config.CustomProtocolOpenAI, BaseURL: "https://api.openai.com/v1", Model: "gpt-5.4"},
-		{ID: "claude", Label: "Claude", Protocol: config.CustomProtocolAnthropic, BaseURL: "https://api.anthropic.com/v1", Model: "claude-sonnet-4-6"},
-		{ID: "deepseek", Label: "DeepSeek", Protocol: config.CustomProtocolOpenAI, BaseURL: "https://api.deepseek.com/v1", Model: "deepseek-chat"},
-		{ID: "openrouter", Label: "OpenRouter", Protocol: config.CustomProtocolOpenAI, BaseURL: "https://openrouter.ai/api/v1", Model: "google/gemini-2.5-pro"},
-		{ID: "ollama", Label: c.PresetOllamaLabel, Protocol: config.CustomProtocolOpenAI, BaseURL: "http://127.0.0.1:11434/v1", Model: "qwen2.5vl:7b"},
+		{ID: "deepseek", Label: "DeepSeek Flash", Protocol: config.CustomProtocolOpenAI, BaseURL: "https://api.deepseek.com/v1", Model: "deepseek-flash"},
+		{ID: "deepseek_pro", Label: "DeepSeek V4 Pro", Protocol: config.CustomProtocolOpenAI, BaseURL: "https://api.deepseek.com/v1", Model: "deepseek-v4-pro"},
+		{ID: "claude", Label: "Claude 5.5", Protocol: config.CustomProtocolAnthropic, BaseURL: "https://api.anthropic.com/v1", Model: "claude-sonnet-5-5"},
+		{ID: "openai", Label: "GPT-6.2 Sol", Protocol: config.CustomProtocolOpenAI, BaseURL: "https://api.openai.com/v1", Model: "gpt-6.2-sol"},
+		{ID: "gemini_free", Label: "Gemini 3.8 Free", Protocol: config.CustomProtocolOpenAI, BaseURL: "https://generativelanguage.googleapis.com/v1beta/openai", Model: "gemini-3.8-flash"},
+		{ID: "siliconflow", Label: "SiliconFlow Free", Protocol: config.CustomProtocolOpenAI, BaseURL: "https://api.siliconflow.cn/v1", Model: "Qwen/Qwen3-VL-8B-Instruct"},
+		{ID: "ollama", Label: c.PresetOllamaLabel, Protocol: config.CustomProtocolOpenAI, BaseURL: "http://127.0.0.1:11434/v1", Model: config.DefaultOllamaVisionModel},
 	}
 }
 
-// PlannerPresets returns 5 built-in presets for the independent L3 General Planner LLM.
+// PlannerPresets returns built-in 2026 presets for the independent L3 General Planner LLM.
 func PlannerPresets(c Copy) []CustomModelPreset {
 	return []CustomModelPreset{
-		{ID: "deepseek", Label: "DeepSeek", Protocol: config.CustomProtocolOpenAI, BaseURL: "https://api.deepseek.com/v1", Model: "deepseek-chat"},
-		{ID: "deepseek_r1", Label: c.PresetDeepSeekR1Label, Protocol: config.CustomProtocolOpenAI, BaseURL: "https://api.deepseek.com/v1", Model: "deepseek-reasoner"},
-		{ID: "openai", Label: "OpenAI", Protocol: config.CustomProtocolOpenAI, BaseURL: "https://api.openai.com/v1", Model: "gpt-5.4"},
-		{ID: "claude", Label: "Claude", Protocol: config.CustomProtocolAnthropic, BaseURL: "https://api.anthropic.com/v1", Model: "claude-sonnet-4-6"},
-		{ID: "ollama", Label: c.PresetOllamaLabel, Protocol: config.CustomProtocolOpenAI, BaseURL: "http://127.0.0.1:11434/v1", Model: "qwen2.5:14b"},
+		{ID: "deepseek", Label: "DeepSeek Flash", Protocol: config.CustomProtocolOpenAI, BaseURL: "https://api.deepseek.com/v1", Model: "deepseek-flash"},
+		{ID: "deepseek_r1", Label: c.PresetDeepSeekR1Label, Protocol: config.CustomProtocolOpenAI, BaseURL: "https://api.deepseek.com/v1", Model: "deepseek-v4-pro"},
+		{ID: "claude", Label: "Claude Sonnet 5.5", Protocol: config.CustomProtocolAnthropic, BaseURL: "https://api.anthropic.com/v1", Model: "claude-sonnet-5-5"},
+		{ID: "openai", Label: "GPT-6.2 Sol", Protocol: config.CustomProtocolOpenAI, BaseURL: "https://api.openai.com/v1", Model: "gpt-6.2-sol"},
+		{ID: "gemini_free", Label: "Gemini 3.8 Flash", Protocol: config.CustomProtocolOpenAI, BaseURL: "https://generativelanguage.googleapis.com/v1beta/openai", Model: "gemini-3.8-flash"},
+		{ID: "siliconflow", Label: "SiliconFlow", Protocol: config.CustomProtocolOpenAI, BaseURL: "https://api.siliconflow.cn/v1", Model: "deepseek-ai/DeepSeek-V4.1-Flash"},
+		{ID: "ollama", Label: c.PresetOllamaLabel, Protocol: config.CustomProtocolOpenAI, BaseURL: "http://127.0.0.1:11434/v1", Model: config.DefaultOllamaPlannerModel},
 	}
 }
 
-// DecisionStructuredPresets returns 4 quick presets for fast L1/L2 OpenAI-compatible structured deciders.
+// DecisionStructuredPresets returns quick 2026 presets for fast L1/L2 OpenAI-compatible structured deciders.
 func DecisionStructuredPresets(c Copy) []CustomModelPreset {
 	return []CustomModelPreset{
-		{ID: "deepseek", Label: "DeepSeek", Protocol: config.CustomProtocolOpenAI, BaseURL: "https://api.deepseek.com/v1", Model: "deepseek-chat"},
-		{ID: "opencode", Label: "OpenCode Flash", Protocol: config.CustomProtocolOpenAI, BaseURL: "https://opencode.ai/zen/go/v1", Model: "deepseek-v4.1-flash"},
-		{ID: "openrouter", Label: "OpenRouter", Protocol: config.CustomProtocolOpenAI, BaseURL: "https://openrouter.ai/api/v1", Model: "nvidia/nemotron-3.5-decision-8b"},
-		{ID: "ollama", Label: c.PresetOllamaLabel, Protocol: config.CustomProtocolOpenAI, BaseURL: "http://127.0.0.1:11434/v1", Model: "qwen2.5:7b"},
+		{ID: "deepseek", Label: "DeepSeek Flash", Protocol: config.CustomProtocolOpenAI, BaseURL: "https://api.deepseek.com/v1", Model: "deepseek-flash"},
+		{ID: "gemini_lite", Label: "Gemini 3.5 Flash-Lite", Protocol: config.CustomProtocolOpenAI, BaseURL: "https://generativelanguage.googleapis.com/v1beta/openai", Model: "gemini-3.5-flash-lite"},
+		{ID: "qwen38_flash", Label: "Qwen3.8 Flash", Protocol: config.CustomProtocolOpenAI, BaseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1", Model: "qwen3.8-flash"},
+		{ID: "groq", Label: "Groq Llama 3.3", Protocol: config.CustomProtocolOpenAI, BaseURL: "https://api.groq.com/openai/v1", Model: "llama-3.3-70b-versatile"},
+		{ID: "siliconflow", Label: "SiliconFlow", Protocol: config.CustomProtocolOpenAI, BaseURL: "https://api.siliconflow.cn/v1", Model: "Qwen/Qwen3-VL-8B-Instruct"},
+		{ID: "openrouter", Label: "OpenRouter Free", Protocol: config.CustomProtocolOpenAI, BaseURL: "https://openrouter.ai/api/v1", Model: "openrouter/free"},
+		{ID: "ollama", Label: c.PresetOllamaLabel, Protocol: config.CustomProtocolOpenAI, BaseURL: "http://127.0.0.1:11434/v1", Model: config.DefaultOllamaVisionModel},
 	}
 }
 
@@ -146,6 +154,7 @@ type SettingsState struct {
 	V030                 *V030ModelSection
 	V041                 *V041ControlSection
 	KeyVault             *V042KeyVault
+	LocalLLM             *LocalLLMUISection
 	Displays             *ui.Signal[*[]DisplayChoice]
 	ShareConfig          *ui.Signal[*config.ShareConfig]
 	MicEnabled           *ui.Signal[bool]
@@ -153,6 +162,7 @@ type SettingsState struct {
 	OutputRoute          *ui.Signal[string]
 	ToggleMaxSecs        *ui.Signal[string]
 	ProtectTerminal      *ui.Signal[bool]
+	HideFromScreenShare  *ui.Signal[bool]
 	MaxSessionMin        *ui.Signal[string]
 	SoftCostUSD          *ui.Signal[string]
 	HardCostUSD          *ui.Signal[string]
@@ -174,6 +184,7 @@ type SettingsState struct {
 	OnSaveKey                         func(key config.SecretKey, rawBytes []byte) error
 	OnClearKey                        func(key config.SecretKey) error
 	OnCheckKey                        func(key config.SecretKey) (bool, error)
+	OnRefreshKeychain                 func()
 	OnProviderChanged                 func(key config.SecretKey) bool
 	OnTestConnection                  func(cfg config.Config, draftKey []byte) (time.Duration, error)
 	OnTestConnectionWithDraft         func(cfg config.Config, slot config.SecretKey, draftKey []byte, excludeDedicated bool) (time.Duration, error)
@@ -308,6 +319,7 @@ func NewSettingsState(langSig *ui.Signal[Language], initialCfg config.Config, ke
 		V030:                    NewV030ModelSection(cfg),
 		V041:                    NewV041ControlSection(cfg),
 		KeyVault:                kv,
+		LocalLLM:                NewLocalLLMUISection(cfg),
 		Displays:                ui.NewSignal(&dispCopy),
 		ShareConfig:             ui.NewSignal(&shareCopy),
 		MicEnabled:              ui.NewSignal(cfg.Audio.MicEnabled),
@@ -315,6 +327,7 @@ func NewSettingsState(langSig *ui.Signal[Language], initialCfg config.Config, ke
 		OutputRoute:             ui.NewSignal(route),
 		ToggleMaxSecs:           ui.NewSignal(strconv.Itoa(cfg.Audio.MaxTogglePTTDurationSec)),
 		ProtectTerminal:         ui.NewSignal(cfg.Privacy.ProtectTerminals),
+		HideFromScreenShare:     ui.NewSignal(cfg.Privacy.HideWindowsFromScreenShare),
 		MaxSessionMin:           ui.NewSignal(strconv.Itoa(cfg.Budget.MaxSessionMinutes)),
 		SoftCostUSD:             ui.NewSignal(fmt.Sprintf("%.2f", cfg.Budget.SoftCostWarningUSD)),
 		HardCostUSD:             ui.NewSignal(fmt.Sprintf("%.2f", cfg.Budget.HardCostLimitUSD)),
@@ -490,6 +503,10 @@ func (st *SettingsState) setPlannerConnResult(msg string, isErr bool) {
 // SyncFromConfig refreshes SettingsState from the latest authoritative SessionCore config on open
 // so background fields like UI.OnboardingCompleted are never overwritten by a stale baseCfg.
 func (st *SettingsState) SyncFromConfig(cfg config.Config, keyConfigured bool) {
+	st.syncFromConfigCore(cfg, keyConfigured, false)
+}
+
+func (st *SettingsState) syncFromConfigCore(cfg config.Config, keyConfigured bool, preserveDrafts bool) {
 	clean := cfg.Clone()
 	st.baseCfg = clean
 	st.displaysEdited = false
@@ -540,7 +557,9 @@ func (st *SettingsState) SyncFromConfig(cfg config.Config, keyConfigured bool) {
 		}
 		st.CustomModel.Set(m)
 	}
-	st.KeyDraft.Set("")
+	if !preserveDrafts {
+		st.KeyDraft.Set("")
+	}
 	st.KeyConfigured.Set(keyConfigured)
 	st.invalidateAllProbes()
 
@@ -582,7 +601,7 @@ func (st *SettingsState) SyncFromConfig(cfg config.Config, keyConfigured bool) {
 		}
 		st.DecisionStructuredModel.Set(m)
 	}
-	if st.DecisionKeyDraft != nil {
+	if !preserveDrafts && st.DecisionKeyDraft != nil {
 		st.DecisionKeyDraft.Set("")
 	}
 	if st.DecisionKeyConfigured != nil && st.OnProviderChanged != nil {
@@ -615,7 +634,7 @@ func (st *SettingsState) SyncFromConfig(cfg config.Config, keyConfigured bool) {
 		}
 		st.PlannerModel.Set(m)
 	}
-	if st.PlannerKeyDraft != nil {
+	if !preserveDrafts && st.PlannerKeyDraft != nil {
 		st.PlannerKeyDraft.Set("")
 	}
 	if st.PlannerKeyConfigured != nil && st.OnProviderChanged != nil {
@@ -628,7 +647,14 @@ func (st *SettingsState) SyncFromConfig(cfg config.Config, keyConfigured bool) {
 		st.V041.SyncFromConfig(clean)
 	}
 	if st.KeyVault != nil {
-		st.KeyVault.SyncFromConfig(clean)
+		if preserveDrafts {
+			st.KeyVault.SyncFlagsFromConfig(clean)
+		} else {
+			st.KeyVault.SyncFromConfig(clean)
+		}
+	}
+	if st.LocalLLM != nil {
+		st.LocalLLM.SyncFromConfig(clean)
 	}
 	if st.OnProviderChanged != nil {
 		st.refreshAllKeyStatuses()
@@ -645,6 +671,9 @@ func (st *SettingsState) SyncFromConfig(cfg config.Config, keyConfigured bool) {
 	st.OutputRoute.Set(route)
 	st.ToggleMaxSecs.Set(strconv.Itoa(clean.Audio.MaxTogglePTTDurationSec))
 	st.ProtectTerminal.Set(clean.Privacy.ProtectTerminals)
+	if st.HideFromScreenShare != nil {
+		st.HideFromScreenShare.Set(clean.Privacy.HideWindowsFromScreenShare)
+	}
 	st.MaxSessionMin.Set(strconv.Itoa(clean.Budget.MaxSessionMinutes))
 	st.SoftCostUSD.Set(fmt.Sprintf("%.2f", clean.Budget.SoftCostWarningUSD))
 	st.HardCostUSD.Set(fmt.Sprintf("%.2f", clean.Budget.HardCostLimitUSD))
@@ -779,8 +808,16 @@ func targetVendorForSecretKey(st *SettingsState, sk config.SecretKey) string {
 		return "gemini"
 	case config.SecretKeyQwenAPIKey:
 		return "qwen"
-	case config.SecretKeyDecisionJevAPIKey:
+	case config.SecretKeyDeepSeekAPIKey:
+		return "deepseek"
+	case config.SecretKeyAnthropicAPIKey:
+		return "anthropic"
+	case config.SecretKeyOpenRouterAPIKey, config.SecretKeyDecisionJevAPIKey:
 		return "openrouter"
+	case config.SecretKeyGroqAPIKey:
+		return "groq"
+	case config.SecretKeySiliconFlowAPIKey:
+		return "siliconflow"
 	case config.SecretKeyCustomAPIKey:
 		if st != nil && st.CustomProtocol != nil && config.CustomProtocol(st.CustomProtocol.Get()) == config.CustomProtocolAnthropic {
 			return "anthropic"
@@ -958,6 +995,9 @@ func (st *SettingsState) BuildConfig() (config.Config, error) {
 	if st.V041 != nil {
 		st.V041.ApplyToConfig(&cfg)
 	}
+	if st.LocalLLM != nil {
+		st.LocalLLM.ApplyToConfig(&cfg)
+	}
 
 	share := st.currentShareConfig()
 	if share.AuthorizedDisplayIDs == nil && (st.displaysEdited || share.DefaultShareMode != domain.ShareFollowActive) {
@@ -976,6 +1016,9 @@ func (st *SettingsState) BuildConfig() (config.Config, error) {
 	cfg.Audio.MaxTogglePTTDurationSec = secs
 
 	cfg.Privacy.ProtectTerminals = st.ProtectTerminal.Get()
+	if st.HideFromScreenShare != nil {
+		cfg.Privacy.HideWindowsFromScreenShare = st.HideFromScreenShare.Get()
+	}
 	mins, err := strconv.Atoi(strings.TrimSpace(st.MaxSessionMin.Get()))
 	if err != nil {
 		return config.Config{}, errInvalidNumericInput
@@ -1070,10 +1113,10 @@ func localizedSettingsError(lang Language, err error) string {
 func SettingsWindowOptions(state *SettingsState) mygo.WindowOptions {
 	return mygo.WindowOptions{
 		Title:         copyFor(state.Lang.Get()).SettingsTitle,
-		Width:         920,
-		Height:        640,
-		MinWidth:      880,
-		MinHeight:     600,
+		Width:         1040,
+		Height:        680,
+		MinWidth:      920,
+		MinHeight:     620,
 		Hidden:        true,
 		DisableResize: false,
 		Content:       ui.View(func() { RenderSettings(state) }),
@@ -1087,13 +1130,13 @@ var (
 		s.Background(tokCanvas),
 	)
 	ccSidebar = s.Of(
-		s.Width(248),
+		s.Width(214),
 		s.Height(s.Fill),
 		s.NoShrink(true),
 		s.Background(tokSidebar),
 		s.BorderWidth(0, 1, 0, 0),
 		s.BorderColor(tokBorder),
-		s.Padding(s.Pad(22, 14, 18, 14)),
+		s.Padding(s.Pad(20, 12, 16, 12)),
 		s.Gap(2),
 	)
 	ccNavItemBase = s.Of(
@@ -1112,12 +1155,12 @@ var (
 	)
 	ccContentInner = s.Of(
 		s.Width(s.Fill),
-		s.Padding(s.Pad(30, 36, 32, 36)),
-		s.Gap(18),
+		s.Padding(s.Pad(16, 22, 16, 22)),
+		s.Gap(12),
 	)
 	ccFooter = s.Of(
 		s.Width(s.Fill),
-		s.Padding(s.Pad(14, 36)),
+		s.Padding(s.Pad(12, 22)),
 		s.Gap(10),
 		s.Align(s.Center),
 		s.Background(tokSurface),
@@ -1132,9 +1175,10 @@ var (
 		s.Background(s.LightDark(s.Hex("#E9EFF7"), s.Hex("#1A263E"))),
 	)
 	ccInputStyle = s.Of(
-		s.Radius(10),
-		s.Padding(s.Pad(10, 14)),
-		s.FontSize(14),
+		s.MinWidth(0),
+		s.Radius(9),
+		s.Padding(s.Pad(8, 12)),
+		s.FontSize(13),
 		s.Background(tokSurface),
 		s.BorderWidth(1),
 		s.BorderColor(s.LightDark(s.Hex("#D5DFEC"), s.Hex("#2A3B5A"))),
@@ -1542,7 +1586,7 @@ func RenderSettings(state *SettingsState) {
 								case TabGeneral:
 									renderGeneralTab(state, c)
 								case TabModels:
-									renderModelsTab(ctx, state, c)
+									renderModelsTab(ctx, state, c, openURL)
 								case TabScreenPerms:
 									renderScreenPermsTab(state, lang, c)
 								case TabVoice:
@@ -1560,19 +1604,22 @@ func RenderSettings(state *SettingsState) {
 				})
 			})
 
-			// Sticky Bottom Action Bar (Feedback + Close + Primary Save Changes)
+			// Sticky Bottom Action Bar (Feedback + Unsaved Key Draft Reminder + Close + Primary Save Changes)
 			ui.Row().Style(ccFooter).Children(func() {
 				ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center)).Children(func() {
 					ui.Dynamic(func() {
 						msg := strings.TrimSpace(state.FeedbackText.Get())
-						if msg == "" {
+						if msg != "" {
+							col := tokStatusOKFg
+							if state.FeedbackError != nil && state.FeedbackError.Get() {
+								col = tokStatusDangerFg
+							}
+							ui.Text(msg).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(col), s.MaxLines(2), s.Grow(1), s.MinWidth(0))
 							return
 						}
-						col := tokStatusOKFg
-						if state.FeedbackError != nil && state.FeedbackError.Get() {
-							col = tokStatusDangerFg
+						if state.HasUnsavedKeyDrafts() {
+							ui.Text(unsavedKeyDraftHint(state.Lang.Get())).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(tokStatusWarnFg), s.MaxLines(2), s.Grow(1), s.MinWidth(0))
 						}
-						ui.Text(msg).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(col), s.MaxLines(2), s.Grow(1), s.MinWidth(0))
 					})
 				})
 				ui.Row().Style(styleGhostPillBtn, s.NoShrink(true)).Label(func() string {
@@ -1600,7 +1647,7 @@ func RenderSettings(state *SettingsState) {
 					// 4) Persist config, then commit staged keys (zeroing every temporary []byte buffer).
 					cfg, err := state.BuildConfig()
 					if err != nil {
-						state.clearAllDraftsOnly()
+						// Preserve typed API key drafts on unrelated config validation errors so users never lose keys!
 						state.setFeedback(localizedSettingsError(state.Lang.Get(), err), true)
 						return
 					}
@@ -1667,6 +1714,8 @@ func RenderSettings(state *SettingsState) {
 								}
 								if state.KeyVault != nil {
 									for _, sk := range savedKeys {
+										// Clear UI draft ONLY after that slot actually persisted (Pi S2 P1-1).
+										state.clearDraftForSlot(sk)
 										if sig := state.KeyVault.Configured[sk]; sig != nil {
 											sig.Set(true)
 										}
@@ -1718,6 +1767,7 @@ func RenderSettings(state *SettingsState) {
 								return
 							}
 						}
+						state.clearDraftForSlot(entry.Key)
 						if state.KeyVault != nil {
 							if sig := state.KeyVault.Configured[entry.Key]; sig != nil {
 								sig.Set(true)
@@ -1853,8 +1903,8 @@ func renderShortcutRow(label string, keys []string) {
 	})
 }
 
-func renderModelsTab(ctx *ui.Context, state *SettingsState, c Copy) {
-	renderModelsTabV042(ctx, state, c)
+func renderModelsTab(ctx *ui.Context, state *SettingsState, c Copy, openURL func(string)) {
+	renderModelsTabV042(ctx, state, c, openURL)
 }
 
 func renderAboutTab(ctx *ui.Context, state *SettingsState, c Copy, reduceFn func() bool, openURL func(string)) {
@@ -2178,6 +2228,18 @@ func renderPrivacyBudgetTab(state *SettingsState, c Copy) {
 			ui.Spacer()
 			ui.Switch(state.ProtectTerminal, "").Label(c.SettingsProtectTerm)
 		})
+
+		if state.HideFromScreenShare != nil && runtime.GOOS != "linux" {
+			renderGlacierDivider()
+			stealthTitle, stealthDesc := hideFromScreenShareCopy(state.Lang.Get())
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
+				ui.Column().Style(s.Gap(3), s.Grow(1), s.MinWidth(0)).Children(func() {
+					ui.Text(stealthTitle).Style(styleBodyLabel)
+					ui.Text(stealthDesc).Style(styleMutedCaption)
+				})
+				ui.Switch(state.HideFromScreenShare, "").Label(stealthTitle)
+			})
+		}
 
 		renderGlacierDivider()
 

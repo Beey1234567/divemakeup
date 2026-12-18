@@ -5,6 +5,9 @@ param(
     [string]$OutDir = "dist",
     [string]$Publisher = "CN=WebCasa",
     [string]$GoBin = "go",
+    [ValidateSet("thin", "bundled")]
+    [string]$BundleMode = "thin",
+    [string]$LocalLLMDir = "",
     [switch]$RequireMsix,
     [switch]$RequireSignature
 )
@@ -48,8 +51,9 @@ function Resolve-SdkToolPath([string]$ToolName) {
     return $null
 }
 
+$FlavorSuffix = if ($BundleMode -eq "bundled") { "-bundled" } else { "" }
 $WorkDir = Join-Path ([System.IO.Path]::GetTempPath()) ("dv-pkg-" + [System.Guid]::NewGuid().ToString("N"))
-$StageName = "DiveMakeup-$Version-windows-$Arch"
+$StageName = "DiveMakeup-$Version-windows-$Arch$FlavorSuffix"
 $StageDir = Join-Path $WorkDir $StageName
 $AssetsDir = Join-Path $StageDir "Assets"
 New-Item -ItemType Directory -Force -Path $AssetsDir | Out-Null
@@ -57,15 +61,37 @@ New-Item -ItemType Directory -Force -Path $AssetsDir | Out-Null
 $ImportedCertThumbprint = $null
 
 try {
-    Write-Host "=== Packaging Dive Makeup $Version (MSIX=$MsixVersion) for windows/$Arch (CGO_ENABLED=0) ==="
+    Write-Host "=== Packaging Dive Makeup $Version ($BundleMode, MSIX=$MsixVersion) for windows/$Arch (CGO_ENABLED=0) ==="
 
-    if (-not (Test-Path "packaging/assets/StoreLogo.png")) {
+    if (-not (Test-Path "packaging/assets/StoreLogo.png") -or -not (Test-Path "packaging/assets/AppIcon.ico") -or -not (Test-Path "cmd/dive/rsrc_windows_$Arch.syso") -or -not (Test-Path "cmd/dive-launcher/rsrc_windows_$Arch.syso") -or -not (Test-Path "cmd/dive-approval/rsrc_windows_$Arch.syso")) {
         & $GoBin run ./scripts/gen_icons.go
         if ($LASTEXITCODE -ne 0) { throw "gen_icons failed" }
     }
 
-    foreach ($asset in @("StoreLogo.png", "Square44x44Logo.png", "Square150x150Logo.png", "Wide310x150Logo.png")) {
+    foreach ($asset in @("StoreLogo.png", "Square44x44Logo.png", "Square150x150Logo.png", "Wide310x150Logo.png", "AppIcon.ico")) {
         Copy-Item (Join-Path "packaging/assets" $asset) (Join-Path $AssetsDir $asset) -Force
+    }
+
+    if ($BundleMode -eq "bundled") {
+        if ([string]::IsNullOrWhiteSpace($LocalLLMDir) -or -not (Test-Path $LocalLLMDir)) {
+            throw "BundleMode=bundled requires -LocalLLMDir containing bin/llama-server.exe and models/*.gguf"
+        }
+        $rtExe = Join-Path $LocalLLMDir "bin/llama-server.exe"
+        $ggufs = Get-ChildItem (Join-Path $LocalLLMDir "models") -Filter "*.gguf" -ErrorAction SilentlyContinue
+        if (-not (Test-Path $rtExe) -or -not $ggufs -or $ggufs.Count -eq 0) {
+            throw "LocalLLMDir ($LocalLLMDir) must contain bin/llama-server.exe and models/*.gguf"
+        }
+        Write-Host "  -> Staging bundled local LLM runtime & preloaded models into local-llm/"
+        $DestLLM = Join-Path $StageDir "local-llm"
+        New-Item -ItemType Directory -Force -Path (Join-Path $DestLLM "bin") | Out-Null
+        New-Item -ItemType Directory -Force -Path (Join-Path $DestLLM "models") | Out-Null
+        Copy-Item (Join-Path $LocalLLMDir "bin/*") (Join-Path $DestLLM "bin") -Recurse -Force
+        Copy-Item (Join-Path $LocalLLMDir "models/*") (Join-Path $DestLLM "models") -Recurse -Force
+        if (Test-Path (Join-Path $LocalLLMDir "licenses")) {
+            New-Item -ItemType Directory -Force -Path (Join-Path $DestLLM "licenses") | Out-Null
+            Copy-Item (Join-Path $LocalLLMDir "licenses/*") (Join-Path $DestLLM "licenses") -Recurse -Force
+        }
+        Set-Content -Path (Join-Path $DestLLM "local-llm-manifest.json") -Value "{`"flavor`":`"bundled`",`"version`":`"$Version`",`"os`":`"windows`",`"arch`":`"$Arch`"}" -Encoding Ascii
     }
 
     $HasSignCert = (-not [string]::IsNullOrWhiteSpace($env:WINDOWS_SIGN_PFX)) -and (Test-Path $env:WINDOWS_SIGN_PFX)
@@ -158,6 +184,9 @@ try {
         $MsixStage = Join-Path $WorkDir "msix-stage"
         New-Item -ItemType Directory -Force -Path (Join-Path $MsixStage "Assets") | Out-Null
         Copy-Item (Join-Path $StageDir "*.exe") $MsixStage -Force
+        if (Test-Path (Join-Path $StageDir "local-llm")) {
+            Copy-Item -Recurse -Force (Join-Path $StageDir "local-llm") (Join-Path $MsixStage "local-llm")
+        }
         Copy-Item $ManifestPath $MsixStage -Force
         if (Test-Path (Join-Path $StageDir "LICENSE")) { Copy-Item (Join-Path $StageDir "LICENSE") $MsixStage -Force }
         if (Test-Path (Join-Path $StageDir "THIRD_PARTY_NOTICES.md")) { Copy-Item (Join-Path $StageDir "THIRD_PARTY_NOTICES.md") $MsixStage -Force }
@@ -187,7 +216,7 @@ try {
         $h = (Get-FileHash -Algorithm SHA256 -Path (Join-Path $OutAbs $art)).Hash.ToLowerInvariant()
         $SumLines.Add("$h  $art")
     }
-    $SumPath = Join-Path $OutAbs "SHA256SUMS-windows-$Arch.txt"
+    $SumPath = Join-Path $OutAbs "SHA256SUMS-windows-$Arch$FlavorSuffix.txt"
     Set-Content -Path $SumPath -Value $SumLines -Encoding Ascii
     Write-Host "  -> Wrote $SumPath"
 } finally {

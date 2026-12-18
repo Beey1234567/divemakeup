@@ -317,9 +317,10 @@ type DesktopApp struct {
 	smokeErr       atomic.Value
 
 	// Ordered latest-wins persistence for rapid UI preference switches (Codex P2-2).
-	prefSaveMu sync.Mutex
-	langSeq    atomic.Uint64
-	themeSeq   atomic.Uint64
+	prefSaveMu             sync.Mutex
+	langSeq                atomic.Uint64
+	themeSeq               atomic.Uint64
+	onProtectionChangeFunc atomic.Value // func(bool) invoked on main thread when HideWindowsFromScreenShare changes
 
 	stopOnce  sync.Once
 	unsub     func()
@@ -491,6 +492,11 @@ func NewDesktopAppWithOptions(opts DesktopAppOptions) *DesktopApp {
 					app.transcriptTurnID = ""
 					app.transcriptBuf.Reset()
 					app.transcriptMu.Unlock()
+				}
+				if app.Core != nil {
+					if fn, ok := app.onProtectionChangeFunc.Load().(func(bool)); ok && fn != nil {
+						fn(app.Core.Config().Privacy.HideWindowsFromScreenShare)
+					}
 				}
 				app.Dispatcher.Post(WindowRoleLiveBar, func() {
 					if ep > app.LiveBar.Epoch.Get() {
@@ -866,6 +872,9 @@ func NewDesktopAppWithOptions(opts DesktopAppOptions) *DesktopApp {
 		}
 		return app.Core.HasAPIKey(key)
 	}
+	app.Settings.OnRefreshKeychain = func() {
+		app.Core.InvalidateSecretCache()
+	}
 	app.Settings.OnProviderChanged = func(key config.SecretKey) bool {
 		if key == "" {
 			return false
@@ -881,9 +890,96 @@ func NewDesktopAppWithOptions(opts DesktopAppOptions) *DesktopApp {
 		if err == nil {
 			app.broadcastTheme(NormalizeThemeMode(cfg.UI.Theme))
 			app.broadcastReduceMotion(cfg.UI.ReduceMotion)
+			if fn, ok := app.onProtectionChangeFunc.Load().(func(bool)); ok && fn != nil {
+				fn(cfg.Privacy.HideWindowsFromScreenShare)
+			}
 			go refreshOnboardingProviderReady()
 		}
 		return err
+	}
+	if app.Settings.LocalLLM != nil {
+		toSnap := func(st uiclient.LocalLLMStatus) LocalLLMSnapshot {
+			return LocalLLMSnapshot{
+				PackageFlavor:     st.PackageFlavor,
+				RuntimeInstalled:  st.RuntimeInstalled,
+				Running:           st.Running,
+				LoopbackBaseURL:   st.LoopbackBaseURL,
+				LoadedModelID:     st.LoadedModelID,
+				ServedAlias:       st.ServedAlias,
+				AcceleratorLabel:  st.AcceleratorLabel,
+				DownloadedModels:  st.DownloadedModels,
+				DownloadingID:     st.DownloadingID,
+				DownloadPercent:   st.DownloadPercent,
+				DownloadStatus:    st.DownloadStatus,
+				ErrorText:         st.ErrorText,
+				LauncherConnected: true,
+			}
+		}
+		app.Settings.LocalLLM.OnRefreshStatus = func(ctx context.Context) (LocalLLMSnapshot, error) {
+			app.ipcMu.Lock()
+			lc := app.launcherClient
+			app.ipcMu.Unlock()
+			if lc == nil {
+				return LocalLLMSnapshot{PackageFlavor: "thin", LauncherConnected: false}, nil
+			}
+			st, err := lc.LocalLLMStatus(ctx)
+			if err != nil {
+				return LocalLLMSnapshot{PackageFlavor: "thin", LauncherConnected: true}, err
+			}
+			return toSnap(st), nil
+		}
+		app.Settings.LocalLLM.OnDownloadModel = func(ctx context.Context, modelID string, useMirror bool) (LocalLLMSnapshot, error) {
+			app.ipcMu.Lock()
+			lc := app.launcherClient
+			app.ipcMu.Unlock()
+			if lc == nil {
+				return LocalLLMSnapshot{PackageFlavor: "thin"}, errors.New("dive-launcher is required to download managed local models")
+			}
+			st, err := lc.LocalLLMDownload(ctx, modelID, useMirror)
+			if err != nil {
+				return LocalLLMSnapshot{PackageFlavor: "thin", LauncherConnected: true}, err
+			}
+			return toSnap(st), nil
+		}
+		app.Settings.LocalLLM.OnCancelDownload = func(ctx context.Context) (LocalLLMSnapshot, error) {
+			app.ipcMu.Lock()
+			lc := app.launcherClient
+			app.ipcMu.Unlock()
+			if lc == nil {
+				return LocalLLMSnapshot{PackageFlavor: "thin"}, nil
+			}
+			st, err := lc.LocalLLMCancelDownload(ctx)
+			if err != nil {
+				return LocalLLMSnapshot{PackageFlavor: "thin", LauncherConnected: true}, err
+			}
+			return toSnap(st), nil
+		}
+		app.Settings.LocalLLM.OnStartEngine = func(ctx context.Context, modelID, customGGUF, customMMProj string, accel config.LocalAccelerator, port, contextSize int) (LocalLLMSnapshot, error) {
+			app.ipcMu.Lock()
+			lc := app.launcherClient
+			app.ipcMu.Unlock()
+			if lc == nil {
+				return LocalLLMSnapshot{PackageFlavor: "thin"}, errors.New("dive-launcher is required to launch managed local llama-server")
+			}
+			st, err := lc.LocalLLMStart(ctx, modelID, customGGUF, customMMProj, string(accel), port, contextSize)
+			if err != nil {
+				return LocalLLMSnapshot{PackageFlavor: "thin", LauncherConnected: true}, err
+			}
+			return toSnap(st), nil
+		}
+		app.Settings.LocalLLM.OnStopEngine = func(ctx context.Context) (LocalLLMSnapshot, error) {
+			app.ipcMu.Lock()
+			lc := app.launcherClient
+			app.ipcMu.Unlock()
+			if lc == nil {
+				return LocalLLMSnapshot{PackageFlavor: "thin"}, nil
+			}
+			st, err := lc.LocalLLMStop(ctx)
+			if err != nil {
+				return LocalLLMSnapshot{PackageFlavor: "thin", LauncherConnected: true}, err
+			}
+			return toSnap(st), nil
+		}
 	}
 
 	return app
@@ -1252,8 +1348,13 @@ func (a *DesktopApp) Run() error {
 			}
 		}
 
-		// 1. LiveBar (non-focusing floating panel) with content protection on all workspaces,
-		// anchored cleanly near top-center of the primary display WorkArea.
+		// Set native Dock icon (macOS dev/bundled runs) and initialize window protection mode.
+		if rawIcon := appIconPNGBytes(); len(rawIcon) > 0 {
+			_ = mygo.App.Dock.SetIcon(rawIcon)
+		}
+		hideFromShare := a.Core.Config().Privacy.HideWindowsFromScreenShare
+
+		// 1. LiveBar (non-focusing floating panel) anchored cleanly near top-center of the primary display WorkArea.
 		liveOpts := LiveBarWindowOptions(a.LiveBar)
 		if initDisplays := mygo.Screen.Displays(); len(initDisplays) > 0 {
 			prim := initDisplays[0]
@@ -1272,7 +1373,8 @@ func (a *DesktopApp) Run() error {
 			liveOpts.Position = &mygo.Point{X: x, Y: y}
 		}
 		liveWin := mygo.NewWindow(liveOpts)
-		applyWindowContentProtection(liveWin)
+		applyWindowAppIcon(liveWin)
+		applyNormalWindowProtection(liveWin, hideFromShare, false)
 		liveWin.SetVisibleOnAllWorkspaces(true)
 		a.LiveBar.OnDesiredHeight = func(h int) {
 			if h < liveBarCompactH {
@@ -1303,9 +1405,10 @@ func (a *DesktopApp) Run() error {
 			})
 		})
 
-		// 2. QuickInput window with explicit SetContentProtection(true).
+		// 2. QuickInput window.
 		inputWin := mygo.NewWindow(QuickInputWindowOptions(a.QuickInput))
-		applyWindowContentProtection(inputWin)
+		applyWindowAppIcon(inputWin)
+		applyNormalWindowProtection(inputWin, hideFromShare, false)
 		inputWin.OnBlur(func() {
 			if quitting.Load() {
 				return
@@ -1348,22 +1451,31 @@ func (a *DesktopApp) Run() error {
 			settingsOpts.Position = &mygo.Point{X: sx, Y: sy}
 		}
 		settingsWin := mygo.NewWindow(settingsOpts)
-		applyWindowContentProtection(settingsWin)
+		applyWindowAppIcon(settingsWin)
+		applyNormalWindowProtection(settingsWin, hideFromShare, false)
 		settingsWin.OnHide(func() {
 			a.settingsVisible.Store(false)
 			if a.Settings != nil {
 				if a.Settings.V041 != nil {
 					a.Settings.V041.CancelPendingUpdateCheck()
 				}
+				if a.Settings.LocalLLM != nil {
+					a.Settings.LocalLLM.StopPolling()
+				}
 				a.Settings.ClearDraft()
 			}
 		})
 		settingsWin.OnClose(func(e *mygo.CloseEvent) {
 			a.settingsVisible.Store(false)
-			if a.Settings != nil && a.Settings.V041 != nil {
-				a.Settings.V041.CancelPendingUpdateCheck()
+			if a.Settings != nil {
+				if a.Settings.V041 != nil {
+					a.Settings.V041.CancelPendingUpdateCheck()
+				}
+				if a.Settings.LocalLLM != nil {
+					a.Settings.LocalLLM.StopPolling()
+				}
+				a.Settings.ClearDraft()
 			}
-			a.Settings.ClearDraft()
 			if quitting.Load() {
 				return
 			}
@@ -1395,7 +1507,8 @@ func (a *DesktopApp) Run() error {
 			onbOpts.Position = &mygo.Point{X: ox, Y: oy}
 		}
 		onbWin := mygo.NewWindow(onbOpts)
-		applyWindowContentProtection(onbWin)
+		applyWindowAppIcon(onbWin)
+		applyNormalWindowProtection(onbWin, hideFromShare, false)
 		onbWin.OnHide(func() {
 			a.onboardingVisible.Store(false)
 		})
@@ -1408,8 +1521,9 @@ func (a *DesktopApp) Run() error {
 			onbWin.Hide()
 		})
 
-		// 4b. Built-in 100% Native GPU Replay timeline window (fail-closed exclusion + SetContentProtection(true)).
+		// 4b. Built-in 100% Native GPU Replay timeline window (capture-side exclusion + optional stealth).
 		replayWin := NewReplayWindow(a.Replay)
+		applyNormalWindowProtection(replayWin, hideFromShare, false)
 		closeReplay := func() {
 			a.replayVisible.Store(false)
 			a.replayLoadGen.Add(1) // Invalidate any in-flight async Replay load (Codex P2-07).
@@ -1431,7 +1545,8 @@ func (a *DesktopApp) Run() error {
 
 		// 4c. Interactive offline visual Sandbox Preview window (Audit P0-6).
 		sandboxWin := mygo.NewWindow(SandboxWindowOptions(a.SandboxPreview))
-		applyWindowContentProtection(sandboxWin)
+		applyWindowAppIcon(sandboxWin)
+		applyNormalWindowProtection(sandboxWin, hideFromShare, false)
 		sandboxWin.OnHide(func() {
 			a.sandboxVisible.Store(false)
 		})
@@ -1462,7 +1577,7 @@ func (a *DesktopApp) Run() error {
 		}
 		bindOverlayWindow := func(did string, bounds mygo.Rectangle, st *OverlayStore) *mygo.Window {
 			w := mygo.NewWindow(OverlayWindowOptions(did, bounds, st))
-			applyWindowContentProtection(w)
+			applyOverlayWindowProtection(w, a.Core.Config().Privacy.HideWindowsFromScreenShare)
 			w.SetVisibleOnAllWorkspaces(true)
 			w.SetIgnoreMouseEvents(true)
 			overlayWins[did] = w
@@ -1491,7 +1606,7 @@ func (a *DesktopApp) Run() error {
 						return
 					}
 					if curWant {
-						applyWindowContentProtection(w)
+						applyOverlayWindowProtection(w, a.Core.Config().Privacy.HideWindowsFromScreenShare)
 						w.SetVisibleOnAllWorkspaces(true)
 						w.SetIgnoreMouseEvents(true)
 						w.Show()
@@ -1504,6 +1619,60 @@ func (a *DesktopApp) Run() error {
 			})
 			overlayUnsubs = append(overlayUnsubs, unsub)
 			return w
+		}
+
+		// Broadcast Privacy.HideWindowsFromScreenShare / live-sharing protection changes live,
+		// deduplicated on (hide, liveAct) and skipped once quitting starts (ZCode P2-1 / Pi S2 P2-9).
+		var protMu sync.Mutex
+		lastProtInit := false
+		lastProtHide := hideFromShare
+		lastProtLive := false
+		a.onProtectionChangeFunc.Store(func(hide bool) {
+			if quitting.Load() {
+				return
+			}
+			liveAct := a.Core.IsLiveSharingActive()
+			protMu.Lock()
+			if lastProtInit && lastProtHide == hide && lastProtLive == liveAct {
+				protMu.Unlock()
+				return
+			}
+			lastProtInit = true
+			lastProtHide = hide
+			lastProtLive = liveAct
+			protMu.Unlock()
+			done := make(chan struct{})
+			go func() {
+				mygo.RunOnMain(func() {
+					defer close(done)
+					if quitting.Load() {
+						return
+					}
+					for _, nw := range []*mygo.Window{liveWin, inputWin, settingsWin, onbWin, replayWin, sandboxWin} {
+						applyNormalWindowProtection(nw, hide, liveAct)
+					}
+					for _, ow := range overlayWins {
+						applyOverlayWindowProtection(ow, hide)
+					}
+				})
+			}()
+			select {
+			case <-done:
+			case <-time.After(1 * time.Second):
+			}
+		})
+
+		// Post-runloop Keychain refresh: ensures macOS Keychain is queried AFTER Cocoa NSApplication
+		// has finished launching so saved API keys never falsely report "Not Set" on reopen.
+		if !a.opts.SmokeExit {
+			go func() {
+				a.Core.InvalidateSecretCache()
+				a.Dispatcher.Post(WindowRoleSettings, func() {
+					if a.Settings != nil {
+						a.Settings.refreshAllKeyStatuses()
+					}
+				})
+			}()
 		}
 
 		rebuildOverlaysOnMain := func() {
@@ -1607,12 +1776,7 @@ func (a *DesktopApp) Run() error {
 		var refreshPermissionsUI func(explicitRecheck bool)
 		openControlCenter := func(tab SettingsTab) {
 			cfg := a.Core.Config()
-			keySet := false
-			if sk := cfg.Provider.ActiveSecretKey(); sk != "" {
-				if has, err := a.Core.HasAPIKey(sk); err == nil {
-					keySet = has
-				}
-			}
+			keySet := a.Settings.KeyConfigured != nil && a.Settings.KeyConfigured.Get()
 			a.Settings.SyncFromConfig(cfg, keySet)
 			if a.Settings.ActiveTab != nil {
 				a.Settings.ActiveTab.Set(tab)
@@ -1620,6 +1784,47 @@ func (a *DesktopApp) Run() error {
 			a.Settings.SetCompletedSandboxes(a.Core.OnboardingState().CompletedSandboxes)
 			if tab == TabScreenPerms && refreshPermissionsUI != nil {
 				refreshPermissionsUI(false)
+			}
+			// Async Keychain cache invalidation & refresh so opening Settings never blocks UI thread (Pi S2 P2-8).
+			if !a.opts.SmokeExit {
+				go func() {
+					a.Core.InvalidateSecretCache()
+					a.Dispatcher.Post(WindowRoleSettings, func() {
+						if a.Settings != nil {
+							a.Settings.refreshAllKeyStatuses()
+						}
+					})
+				}()
+			}
+			if tab == TabModels && a.Settings != nil && a.Settings.LocalLLM != nil && !a.opts.SmokeExit {
+				sec := a.Settings.LocalLLM
+				prevSnap := sec.Snapshot()
+				gen := sec.NextSnapshotGen()
+				go func() {
+					pCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+					defer cancel()
+					snap := prevSnap
+					if sec.OnRefreshStatus != nil {
+						if s, err := sec.OnRefreshStatus(pCtx); err == nil {
+							snap = s
+						}
+					}
+					olOK, olModels, lmOK, lmModels := ProbeExternalLocalServers(pCtx)
+					snap.OllamaReachable = olOK
+					snap.OllamaModels = olModels
+					snap.LMStudioReachable = lmOK
+					snap.LMStudioModels = lmModels
+					a.Dispatcher.Post(WindowRoleSettings, func() {
+						if a.Settings != nil && a.Settings.LocalLLM != nil {
+							a.Settings.LocalLLM.SetSnapshotIfLatest(gen, snap)
+							if snap.DownloadingID != "" {
+								a.Settings.LocalLLM.StartDownloadPolling(func(fn func()) {
+									a.Dispatcher.Post(WindowRoleSettings, fn)
+								})
+							}
+						}
+					})
+				}()
 			}
 			settingsWin.SetTitle(copyFor(a.Settings.Lang.Get()).SettingsTitle)
 			a.settingsVisible.Store(true)
@@ -1949,6 +2154,30 @@ func (a *DesktopApp) Run() error {
 			c := copyFor(lang)
 			a.LiveBar.Lang.Set(lang)
 			a.LiveBar.StatusText.Set(a.LiveBar.effectiveStatusText(lang, a.LiveBar.Phase.Get()))
+			// Clear stale localized transient feedback banners so switching language never leaves old-locale text behind.
+			if a.Settings != nil {
+				a.Settings.setFeedback("", false)
+				a.Settings.setConnResult("", false)
+				a.Settings.setDecisionConnResult("", false)
+				a.Settings.setPlannerConnResult("", false)
+				if a.Settings.PermStatusMsg != nil {
+					a.Settings.PermStatusMsg.Set("")
+				}
+				if a.Settings.V041 != nil {
+					if a.Settings.V041.ShortcutStatusText != nil {
+						a.Settings.V041.ShortcutStatusText.Set("")
+					}
+					if a.Settings.V041.UpdateStatusText != nil {
+						a.Settings.V041.UpdateStatusText.Set("")
+					}
+				}
+				if a.Settings.LocalLLM != nil && a.Settings.LocalLLM.StatusMessage != nil {
+					a.Settings.LocalLLM.StatusMessage.Set("")
+				}
+			}
+			if a.Onboarding != nil && a.Onboarding.StatusMessage != nil {
+				a.Onboarding.StatusMessage.Set("")
+			}
 			inputWin.SetTitle(c.InputTitle)
 			settingsWin.SetTitle(c.SettingsTitle)
 			onbWin.SetTitle(c.OnbTitle)

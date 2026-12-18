@@ -9,6 +9,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/web-casa/divemakeup/internal/config"
 	"github.com/web-casa/divemakeup/internal/control"
 	"github.com/web-casa/divemakeup/internal/engine/tutor"
 )
@@ -53,6 +54,7 @@ type OnboardingUIState struct {
 	OnSkipOffline       func()
 	OnContinuePerms     func()
 	OnOpenSettings      func()
+	OnOpenURL           func(rawURL string)
 	OnContinueProvider  func()
 	OnSkipProvider      func()
 	OnRunSandbox        func(sandboxID string)
@@ -204,6 +206,8 @@ func renderOnboardingHero(step control.OnboardingStep, title, subtitle string, _
 	switch step {
 	case control.OnboardingStepPermissions:
 		artH = 140
+	case control.OnboardingStepProviderSetup:
+		artH = 132
 	case control.OnboardingStepPractice:
 		artH = 96
 	}
@@ -436,6 +440,21 @@ func RenderOnboarding(state *OnboardingUIState) {
 									}
 								}).Children(func() {
 									ui.Text(c.OnbConfigureBYOKBtn).Style(s.FontSize(14), s.FontWeight(s.Semibold), s.TextColor(txtCol), s.NoWrap(true))
+								})
+							})
+
+							// Beginner reassurance strip: Free-Tier APIs & $0 Built-in Local Engine shortcut
+							ui.Row().Style(s.Width(s.Fill), s.MaxWidth(540), s.Padding(s.Pad(8, 12)), s.Radius(12), s.Background(tokStatusOKBg), s.BorderWidth(1), s.BorderColor(s.LightDark(s.Hex("#A7F3D0"), s.RGBA(16, 185, 129, 0.35))), s.Align(s.Center), s.Gap(10)).Children(func() {
+								ui.Text(v050Label(lang, "onb_beginner_free_tip")).Style(s.FontSize(12), s.TextColor(tokStatusOKFg), s.Grow(1), s.MinWidth(0))
+								ui.Row().Style(s.Padding(s.Pad(4, 10)), s.Radius(999), s.Background(tokSurface), s.BorderWidth(1), s.BorderColor(s.LightDark(s.Hex("#A7F3D0"), s.RGBA(16, 185, 129, 0.45))), s.NoShrink(true), s.Cursor(s.CursorPointer)).Label(v050Label(lang, "free_guide_btn")).OnClick(func() {
+									target := config.FreeTierGuideURL(string(lang))
+									if state.OnOpenURL != nil {
+										state.OnOpenURL(target)
+									} else if ctx != nil {
+										ctx.OpenURL(target)
+									}
+								}).Children(func() {
+									ui.Text(v050Label(lang, "free_guide_btn")).Style(s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(tokStatusOKFg), s.NoWrap(true))
 								})
 							})
 

@@ -19,6 +19,22 @@ const (
 	maxReplayAnnotationsStep = 32
 )
 
+// LocalLLMStatus reports sanitized status of dive-launcher's managed local llama-server engine.
+type LocalLLMStatus struct {
+	PackageFlavor    string
+	RuntimeInstalled bool
+	Running          bool
+	LoopbackBaseURL  string
+	LoadedModelID    string
+	ServedAlias      string
+	AcceleratorLabel string
+	DownloadedModels []string
+	DownloadingID    string
+	DownloadPercent  int
+	DownloadStatus   string
+	ErrorText        string
+}
+
 // LauncherState is the sanitized mode status returned by dive-launcher's local control socket.
 type LauncherState struct {
 	Mode             string
@@ -26,6 +42,7 @@ type LauncherState struct {
 	ApprovalPID      int
 	BrokerReady      bool
 	Detail           string
+	LocalLLM         *LocalLLMStatus
 }
 
 // BrokerStatus is the sanitized broker readiness snapshot visible to RoleUI.
@@ -159,6 +176,78 @@ func (lc *LauncherClient) EmergencyStop(ctx context.Context) (LauncherState, err
 	return lc.sendIntent(ctx, ipc.UserIntentRequest{Action: "emergency_stop"})
 }
 
+// LocalLLMStatus queries dive-launcher's managed local inference engine status and downloaded models.
+func (lc *LauncherClient) LocalLLMStatus(ctx context.Context) (LocalLLMStatus, error) {
+	st, err := lc.sendIntent(ctx, ipc.UserIntentRequest{Action: "local_llm_status"})
+	if err != nil {
+		return LocalLLMStatus{}, err
+	}
+	if st.LocalLLM != nil {
+		return *st.LocalLLM, nil
+	}
+	return LocalLLMStatus{PackageFlavor: "thin"}, nil
+}
+
+// LocalLLMDownload requests dive-launcher to download a curated GGUF+mmproj vision model.
+func (lc *LauncherClient) LocalLLMDownload(ctx context.Context, modelID string, useMirror bool) (LocalLLMStatus, error) {
+	st, err := lc.sendIntent(ctx, ipc.UserIntentRequest{
+		Action:    "local_llm_download",
+		ModelID:   strings.TrimSpace(modelID),
+		UseMirror: useMirror,
+	})
+	if err != nil {
+		return LocalLLMStatus{}, err
+	}
+	if st.LocalLLM != nil {
+		return *st.LocalLLM, nil
+	}
+	return LocalLLMStatus{PackageFlavor: "thin"}, nil
+}
+
+// LocalLLMCancelDownload cancels an in-progress local model download cleanly.
+func (lc *LauncherClient) LocalLLMCancelDownload(ctx context.Context) (LocalLLMStatus, error) {
+	st, err := lc.sendIntent(ctx, ipc.UserIntentRequest{Action: "local_llm_cancel"})
+	if err != nil {
+		return LocalLLMStatus{}, err
+	}
+	if st.LocalLLM != nil {
+		return *st.LocalLLM, nil
+	}
+	return LocalLLMStatus{PackageFlavor: "thin"}, nil
+}
+
+// LocalLLMStart requests dive-launcher to launch the managed loopback-only llama-server process.
+func (lc *LauncherClient) LocalLLMStart(ctx context.Context, modelID, customGGUF, customMMProj, accelerator string, port, contextSize int) (LocalLLMStatus, error) {
+	st, err := lc.sendIntent(ctx, ipc.UserIntentRequest{
+		Action:           "local_llm_start",
+		ModelID:          strings.TrimSpace(modelID),
+		CustomGGUFPath:   strings.TrimSpace(customGGUF),
+		CustomMMProjPath: strings.TrimSpace(customMMProj),
+		Accelerator:      strings.TrimSpace(accelerator),
+		Port:             port,
+		ContextSize:      contextSize,
+	})
+	if err != nil {
+		return LocalLLMStatus{}, err
+	}
+	if st.LocalLLM != nil {
+		return *st.LocalLLM, nil
+	}
+	return LocalLLMStatus{PackageFlavor: "thin"}, nil
+}
+
+// LocalLLMStop requests dive-launcher to gracefully stop the managed llama-server child process.
+func (lc *LauncherClient) LocalLLMStop(ctx context.Context) (LocalLLMStatus, error) {
+	st, err := lc.sendIntent(ctx, ipc.UserIntentRequest{Action: "local_llm_stop"})
+	if err != nil {
+		return LocalLLMStatus{}, err
+	}
+	if st.LocalLLM != nil {
+		return *st.LocalLLM, nil
+	}
+	return LocalLLMStatus{PackageFlavor: "thin"}, nil
+}
+
 func (lc *LauncherClient) sendIntent(ctx context.Context, req ipc.UserIntentRequest) (LauncherState, error) {
 	lc.mu.Lock()
 	c := lc.client
@@ -171,13 +260,30 @@ func (lc *LauncherClient) sendIntent(ctx context.Context, req ipc.UserIntentRequ
 	if err := c.Call(ctx, ipc.MsgUserIntent, req, &resp); err != nil {
 		return LauncherState{}, err
 	}
-	return LauncherState{
+	out := LauncherState{
 		Mode:             resp.Mode,
 		BrokerTicketPath: resp.BrokerTicketPath,
 		ApprovalPID:      resp.ApprovalPID,
 		BrokerReady:      resp.BrokerReady,
 		Detail:           resp.Detail,
-	}, nil
+	}
+	if resp.LocalLLM != nil {
+		out.LocalLLM = &LocalLLMStatus{
+			PackageFlavor:    resp.LocalLLM.PackageFlavor,
+			RuntimeInstalled: resp.LocalLLM.RuntimeInstalled,
+			Running:          resp.LocalLLM.Running,
+			LoopbackBaseURL:  resp.LocalLLM.LoopbackBaseURL,
+			LoadedModelID:    resp.LocalLLM.LoadedModelID,
+			ServedAlias:      resp.LocalLLM.ServedAlias,
+			AcceleratorLabel: resp.LocalLLM.AcceleratorLabel,
+			DownloadedModels: append([]string(nil), resp.LocalLLM.DownloadedModels...),
+			DownloadingID:    resp.LocalLLM.DownloadingID,
+			DownloadPercent:  resp.LocalLLM.DownloadPercent,
+			DownloadStatus:   resp.LocalLLM.DownloadStatus,
+			ErrorText:        resp.LocalLLM.ErrorText,
+		}
+	}
+	return out, nil
 }
 
 // Done closes when the launcher IPC connection terminates.

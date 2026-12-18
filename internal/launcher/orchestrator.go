@@ -19,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/web-casa/divemakeup/internal/config"
 	"github.com/web-casa/divemakeup/internal/domain"
 	"github.com/web-casa/divemakeup/internal/ipc"
 )
@@ -280,6 +281,7 @@ type Orchestrator struct {
 	guard          *ChildGuard
 	controlAuth    *ipc.Authenticator
 	controlSrv     *ipc.Server
+	localLLM       *LocalLLMManager
 	ticketSeq      atomic.Uint64
 	uiPrincipalSeq atomic.Uint64
 
@@ -401,6 +403,7 @@ func New(cfg Config) (*Orchestrator, error) {
 		logger:        logger,
 		guard:         guard,
 		controlAuth:   ipc.NewAuthenticator(30 * time.Second),
+		localLLM:      NewLocalLLMManager(bins.Dir, filepath.Join(stateDir, "local-llm"), guard, logger),
 		mode:          "tutor",
 		mcpProcs:      make(map[*managedProc]struct{}),
 	}
@@ -1198,6 +1201,35 @@ func (o *Orchestrator) handleControlIPC(ctx context.Context, vp ipc.VerifiedPrin
 				Detail:      fmt.Sprintf("revoked epoch %d -> %d", stopResp.OldEpoch, stopResp.NewEpoch),
 			}, nil
 
+		case "local_llm_status":
+			st := o.localLLM.Status()
+			return ipc.UserIntentResponse{Mode: o.currentMode(), LocalLLM: &st}, nil
+
+		case "local_llm_download":
+			st, err := o.localLLM.StartDownload(req.ModelID, req.UseMirror)
+			if err != nil {
+				return nil, err
+			}
+			return ipc.UserIntentResponse{Mode: o.currentMode(), LocalLLM: &st}, nil
+
+		case "local_llm_cancel":
+			st := o.localLLM.CancelDownload()
+			return ipc.UserIntentResponse{Mode: o.currentMode(), LocalLLM: &st}, nil
+
+		case "local_llm_start":
+			st, err := o.localLLM.Start(ctx, req.ModelID, req.CustomGGUFPath, req.CustomMMProjPath, config.LocalAccelerator(req.Accelerator), req.Port, req.ContextSize)
+			if err != nil {
+				return nil, err
+			}
+			return ipc.UserIntentResponse{Mode: o.currentMode(), LocalLLM: &st}, nil
+
+		case "local_llm_stop":
+			if err := o.localLLM.Stop(ctx); err != nil {
+				return nil, err
+			}
+			st := o.localLLM.Status()
+			return ipc.UserIntentResponse{Mode: o.currentMode(), LocalLLM: &st}, nil
+
 		default:
 			return nil, fmt.Errorf("launcher: unknown user intent action %q", req.Action)
 		}
@@ -1224,6 +1256,10 @@ func (o *Orchestrator) Close(ctx context.Context) error {
 	o.mu.Unlock()
 
 	errExec := o.disableExecutionLocked(ctx, "launcher shutdown")
+	var errLocal error
+	if o.localLLM != nil {
+		errLocal = o.localLLM.Close(ctx)
+	}
 	if uiMP != nil {
 		uiMP.stopBounded(2 * time.Second)
 	}
@@ -1238,7 +1274,13 @@ func (o *Orchestrator) Close(ctx context.Context) error {
 	if o.ownRuntimeDir {
 		_ = os.RemoveAll(o.runtimeDir)
 	}
-	return errors.Join(errExec, errSrv, errGuard)
+	return errors.Join(errExec, errLocal, errSrv, errGuard)
+}
+
+func (o *Orchestrator) currentMode() string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.mode
 }
 
 // MCPConfigJSON returns a ready-to-paste Claude Desktop / Cursor / Codex MCP client config snippet

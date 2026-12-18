@@ -55,6 +55,25 @@ func validHexAccountID(id string) bool {
 	return true
 }
 
+func validateWorkersAIModelSlug(model string) error {
+	parts := strings.Split(strings.TrimSpace(model), "/")
+	if len(parts) != 3 || (parts[0] != "@cf" && parts[0] != "@hf") {
+		return errors.New("expected @cf/<org>/<model> or @hf/<org>/<model>")
+	}
+	for _, seg := range parts[1:] {
+		if seg == "" || seg == "." || seg == ".." || len(seg) > 64 {
+			return errors.New("invalid path segment")
+		}
+		for i := 0; i < len(seg); i++ {
+			c := seg[i]
+			if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.') {
+				return errors.New("disallowed character in model slug")
+			}
+		}
+	}
+	return nil
+}
+
 // NewClefDecisionEngine constructs a hardened Cloudflare Clef L1 decision adapter.
 func NewClefDecisionEngine(opts ClefDecisionOptions) (*ClefDecisionEngine, error) {
 	if opts.Secret == nil {
@@ -64,10 +83,8 @@ func NewClefDecisionEngine(opts ClefDecisionOptions) (*ClefDecisionEngine, error
 	if model == "" {
 		model = DefaultClefModel
 	}
-	switch model {
-	case DefaultClefModel, ClefStandardModel:
-	default:
-		return nil, fmt.Errorf("decision: disallowed clef model %q", model)
+	if err := validateWorkersAIModelSlug(model); err != nil {
+		return nil, fmt.Errorf("decision: disallowed clef model %q: %w", model, err)
 	}
 	shortModel := strings.TrimPrefix(model, "@cf/cloudflare/")
 

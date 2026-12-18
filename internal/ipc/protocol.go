@@ -323,19 +323,45 @@ type TaskStepsResponse struct {
 	HasMore bool              `json:"has_more"`
 }
 
-// UserIntentRequest is accepted ONLY by cmd/dive-launcher's local control server from RoleUI.
-type UserIntentRequest struct {
-	Action              string `json:"action"` // "status" | "enable_execution" | "disable_execution" | "emergency_stop"
-	ConsentAcknowledged bool   `json:"consent_acknowledged,omitempty"`
+// LocalLLMStatusPayload carries sanitized runtime & download status for Dive Makeup's
+// managed loopback-only llama-server instance owned by cmd/dive-launcher.
+type LocalLLMStatusPayload struct {
+	PackageFlavor    string   `json:"package_flavor"` // "thin" | "bundled"
+	RuntimeInstalled bool     `json:"runtime_installed"`
+	Running          bool     `json:"running"`
+	LoopbackBaseURL  string   `json:"loopback_base_url,omitempty"`
+	LoadedModelID    string   `json:"loaded_model_id,omitempty"`
+	ServedAlias      string   `json:"served_alias,omitempty"`
+	AcceleratorLabel string   `json:"accelerator_label,omitempty"`
+	DownloadedModels []string `json:"downloaded_models,omitempty"`
+	DownloadingID    string   `json:"downloading_id,omitempty"`
+	DownloadPercent  int      `json:"download_percent,omitempty"`
+	DownloadStatus   string   `json:"download_status,omitempty"`
+	ErrorText        string   `json:"error_text,omitempty"`
 }
 
-// UserIntentResponse reports launcher mode and optional freshly provisioned RoleUI broker ticket.
+// UserIntentRequest is accepted ONLY by cmd/dive-launcher's local control server from RoleUI.
+type UserIntentRequest struct {
+	Action              string `json:"action"` // "status" | "enable_execution" | "disable_execution" | "emergency_stop" | "local_llm_status" | "local_llm_download" | "local_llm_cancel" | "local_llm_start" | "local_llm_stop"
+	ConsentAcknowledged bool   `json:"consent_acknowledged,omitempty"`
+	ModelID             string `json:"model_id,omitempty"`
+	CustomGGUFPath      string `json:"custom_gguf_path,omitempty"`
+	CustomMMProjPath    string `json:"custom_mmproj_path,omitempty"`
+	Accelerator         string `json:"accelerator,omitempty"`
+	Port                int    `json:"port,omitempty"`
+	ContextSize         int    `json:"context_size,omitempty"`
+	UseMirror           bool   `json:"use_mirror,omitempty"`
+}
+
+// UserIntentResponse reports launcher mode, optional freshly provisioned RoleUI broker ticket,
+// and optional managed local LLM engine status.
 type UserIntentResponse struct {
-	Mode             string `json:"mode"` // "tutor" | "controlled_exec"
-	BrokerTicketPath string `json:"broker_ticket_path,omitempty"`
-	ApprovalPID      int    `json:"approval_pid,omitempty"`
-	BrokerReady      bool   `json:"broker_ready"`
-	Detail           string `json:"detail,omitempty"`
+	Mode             string                 `json:"mode"` // "tutor" | "controlled_exec"
+	BrokerTicketPath string                 `json:"broker_ticket_path,omitempty"`
+	ApprovalPID      int                    `json:"approval_pid,omitempty"`
+	BrokerReady      bool                   `json:"broker_ready"`
+	Detail           string                 `json:"detail,omitempty"`
+	LocalLLM         *LocalLLMStatusPayload `json:"local_llm,omitempty"`
 }
 
 // LauncherBootstrap is passed strictly over an inherited anonymous pipe (stdin) from dive-launcher

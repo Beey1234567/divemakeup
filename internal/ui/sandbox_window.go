@@ -275,9 +275,9 @@ func paintSandboxWorkspace(p *ui.Painter, r ui.Rect, spec tutor.SandboxSpec, lan
 		}
 		p.Fill(tr, s.Hex("#F5F8FE"), 10)
 		p.Border(tr, s.Hex("#BFD3F6"), 1.5, 10)
-		lbl := tgt.TitleZH
-		if lang == LangEN {
-			lbl = tgt.TitleEN
+		lbl := tgt.TitleEN
+		if lang == LangZH || lang == LangZHTW {
+			lbl = tgt.TitleZH
 		}
 		if lbl == "" {
 			lbl = tgt.PosterText

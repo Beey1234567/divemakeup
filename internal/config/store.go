@@ -110,6 +110,7 @@ func (s *Store) Load() (LoadResult, error) {
 	if parseErr != nil {
 		return s.recoverCorruptLocked(res, origInfo, parseErr.Error())
 	}
+	cfg, _ = MigrateDeprecatedModelIDs(cfg)
 	res.Config = cfg
 	return res, nil
 }

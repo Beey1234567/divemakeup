@@ -271,13 +271,13 @@ func TestV025DecisionAndPlannerSubTabsAndLiveLoopbackProbes(t *testing.T) {
 	st.ActiveTab.Set(TabModels)
 	_ = rasterizeFrame(t, tt, 920, 640)
 
-	// Switch to Role Routing (进阶分工) sub-tab which hosts both Planner & Cloud Fast Decision cards
-	if err := tt.Click(modelsV042Label(LangZH, "tab_routing")); err != nil {
-		t.Fatalf("click Role Routing sub-tab: %v", err)
+	// Switch to L3 Planner in the Master-Detail left rail and test loopback DeepSeek server!
+	if err := tt.Click(v050Label(LangZH, "rail_planner")); err != nil {
+		t.Fatalf("click Planner rail item: %v", err)
 	}
 	_ = rasterizeFrame(t, tt, 920, 640)
-	if st.ModelsSub.Get() != ModelsSubDecision {
-		t.Fatalf("expected ModelsSubDecision (Role Routing), got %v", st.ModelsSub.Get())
+	if st.ModelsSub.Get() != ModelsSubPlanner {
+		t.Fatalf("expected ModelsSubPlanner, got %v", st.ModelsSub.Get())
 	}
 	// Run Planner Test Connection against loopback mock DeepSeek server!
 	plannerTestLabel := modelsV042Label(LangZH, "role_planner_title") + " · " + copyFor(LangZH).SettingsTestConnBtn
@@ -295,18 +295,19 @@ func TestV025DecisionAndPlannerSubTabsAndLiveLoopbackProbes(t *testing.T) {
 	if !strings.Contains(st.PlannerConnText.Get(), "✓") {
 		t.Fatalf("expected Planner probe OK, got %q", st.PlannerConnText.Get())
 	}
-	// Click DeepSeek R1 preset -> updates PlannerModel to deepseek-reasoner
+	// Click DeepSeek V4 Pro preset -> updates PlannerModel to deepseek-v4-pro (replacing retired deepseek-reasoner)
 	if err := tt.Click(copyFor(LangZH).PresetDeepSeekR1Label); err != nil {
-		t.Fatalf("click DeepSeek R1 preset: %v", err)
+		t.Fatalf("click DeepSeek Pro preset: %v", err)
 	}
 	imgPlanner := rasterizeFrame(t, tt, 920, 640)
-	if st.PlannerModel.Get() != "deepseek-reasoner" {
-		t.Fatalf("expected PlannerModel=deepseek-reasoner, got %q", st.PlannerModel.Get())
+	if st.PlannerModel.Get() != "deepseek-v4-pro" {
+		t.Fatalf("expected PlannerModel=deepseek-v4-pro, got %q", st.PlannerModel.Get())
 	}
 
-	// Collapse Planner so Cloud Fast Decision card is right at the top of the viewport,
-	// then click Cloudflare Clef card, switch back to Structured & run Decision Test Connection!
-	st.PlannerEnabled.Set(false)
+	// Switch to L1 Decision rail item, click Cloudflare Clef, switch back to Structured & run Decision Test Connection!
+	if err := tt.Click(modelsV042Label(LangZH, "tab_routing")); err != nil {
+		t.Fatalf("click Decision rail item: %v", err)
+	}
 	_ = rasterizeFrame(t, tt, 920, 640)
 	if err := tt.Click(copyFor(LangZH).DecisionClefName); err != nil {
 		t.Fatalf("click Cloudflare Clef card: %v", err)
@@ -317,6 +318,15 @@ func TestV025DecisionAndPlannerSubTabsAndLiveLoopbackProbes(t *testing.T) {
 	}
 	_ = rasterizeFrame(t, tt, 920, 640)
 	decTestLabel := modelsV042Label(LangZH, "role_decision_title") + " · " + copyFor(LangZH).SettingsTestConnBtn
+	for range 4 {
+		r, ok := tt.Find(decTestLabel)
+		if ok && r.Y+r.H <= 560 {
+			break
+		}
+		tt.Scroll(mygoui.Point{X: 600, Y: 320}, 0, 140)
+		tt.Advance(80 * time.Millisecond)
+		tt.Frame()
+	}
 	if err := tt.Click(decTestLabel); err != nil {
 		t.Fatalf("click Decision Test Connection: %v", err)
 	}

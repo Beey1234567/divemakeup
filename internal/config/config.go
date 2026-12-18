@@ -160,6 +160,7 @@ type ProfileID string
 
 const (
 	ProfileCustom        ProfileID = "custom"
+	ProfileFreeCloud     ProfileID = "free_cloud"
 	ProfileLocalPrivacy  ProfileID = "local_privacy"
 	ProfileHybridValue   ProfileID = "hybrid_value"
 	ProfileCloudFlagship ProfileID = "cloud_flagship"
@@ -206,17 +207,17 @@ const (
 	DefaultOpenAIModel             = "gpt-realtime-2.1"
 	DefaultCustomProtocol          = CustomProtocolOpenAI
 	DefaultCustomBaseURL           = "https://api.openai.com/v1"
-	DefaultCustomModel             = "gpt-5.4"
+	DefaultCustomModel             = "gpt-6.2-sol"
 	DefaultDecisionGeminiModel     = "gemini-decision-2"
 	DefaultDecisionClefModel       = "@cf/cloudflare/clef-flash"
 	DefaultDecisionStructuredURL   = "https://api.deepseek.com/v1"
-	DefaultDecisionStructuredModel = "deepseek-chat"
+	DefaultDecisionStructuredModel = "deepseek-flash"
 	DefaultDecisionOpenAIURL       = "https://api.openai.com/v1"
 	DefaultDecisionOpenAIModel     = "gpt-6-luna"
 	DefaultDecisionJevURL          = "https://openrouter.ai/api/v1"
-	DefaultDecisionJevModel        = "typesafe/jev-1.14"
+	DefaultDecisionJevModel        = "typesafe/jev"
 	DefaultGroundingBaseURL        = "http://127.0.0.1:11434/v1"
-	DefaultGroundingModel          = "qwen2.5vl:7b"
+	DefaultGroundingModel          = "qwen3-vl:4b"
 	DefaultSTTBaseURL              = "http://127.0.0.1:8178/v1"
 	DefaultSTTModel                = "whisper-1"
 	DefaultTTSBaseURL              = "https://api.openai.com/v1"
@@ -224,7 +225,7 @@ const (
 	DefaultTTSVoice                = "alloy"
 	DefaultPlannerProtocol         = CustomProtocolOpenAI
 	DefaultPlannerBaseURL          = "https://api.deepseek.com/v1"
-	DefaultPlannerModel            = "deepseek-chat"
+	DefaultPlannerModel            = "deepseek-flash"
 	DefaultServerVADSilenceMS      = 320
 	DefaultSpeculativePrestartMS   = 120
 )
@@ -261,9 +262,10 @@ type AudioConfig struct {
 // hard floors for password managers and OS auth/lock/SecureInput screens.
 // Intentionally exposes ZERO self-pollution or masking bypass switches.
 type PrivacyConfig struct {
-	ProtectTerminals     bool     `json:"protect_terminals"`
-	ExtraBlockedKeywords []string `json:"extra_blocked_keywords,omitempty"`
-	MaxJPEGBytes         int      `json:"max_jpeg_bytes"`
+	ProtectTerminals           bool     `json:"protect_terminals"`
+	HideWindowsFromScreenShare bool     `json:"hide_windows_from_screen_share,omitempty"`
+	ExtraBlockedKeywords       []string `json:"extra_blocked_keywords,omitempty"`
+	MaxJPEGBytes               int      `json:"max_jpeg_bytes"`
 }
 
 // BudgetConfig controls user-visible BYOK spending guardrails (separate from provider context limits).
@@ -396,6 +398,7 @@ type Config struct {
 	Speech        SpeechConfig    `json:"speech,omitempty"`
 	Fallback      FallbackConfig  `json:"fallback,omitempty"`
 	Planner       PlannerConfig   `json:"planner,omitempty"`
+	LocalLLM      LocalLLMConfig  `json:"local_llm,omitempty"`
 	Share         ShareConfig     `json:"share"`
 	Audio         AudioConfig     `json:"audio"`
 	Privacy       PrivacyConfig   `json:"privacy"`
@@ -467,6 +470,14 @@ func DefaultConfig() Config {
 			Protocol: DefaultPlannerProtocol,
 			BaseURL:  DefaultPlannerBaseURL,
 			Model:    DefaultPlannerModel,
+		},
+		LocalLLM: LocalLLMConfig{
+			Enabled:       false,
+			RuntimeMode:   LocalRuntimeEmbedded,
+			ActiveModelID: DefaultLocalModelID,
+			Accelerator:   LocalAccelAuto,
+			ContextSize:   DefaultEmbeddedContextSize,
+			Port:          DefaultEmbeddedLocalPort,
 		},
 		Share: ShareConfig{
 			DefaultShareMode:     domain.SharePinnedDisplay,
@@ -569,10 +580,8 @@ func (c Config) Validate() error {
 		if strings.TrimSpace(c.Decision.ClefAccountID) == "" {
 			return fmt.Errorf("%w: decision.clef_account_id is required when Cloudflare Clef is enabled", ErrInvalidConfig)
 		}
-		switch c.Decision.ActiveModel() {
-		case DefaultDecisionClefModel, "@cf/cloudflare/clef-2":
-		default:
-			return fmt.Errorf("%w: unsupported decision.clef_model %q", ErrInvalidConfig, c.Decision.ActiveModel())
+		if err := ValidateWorkersAIModelID(c.Decision.ActiveModel()); err != nil {
+			return fmt.Errorf("%w: %v", ErrInvalidConfig, err)
 		}
 	}
 	if id := strings.TrimSpace(c.Decision.ClefAccountID); id != "" {
@@ -682,6 +691,9 @@ func (c Config) Validate() error {
 		return fmt.Errorf("%w: gentle_mouse_dead_zone_px must be in [0, %d]", ErrInvalidConfig, MaxGentleMouseDeadZonePx)
 	}
 
+	if err := c.LocalLLM.Validate(); err != nil {
+		return err
+	}
 	if err := c.validateV030Extensions(); err != nil {
 		return err
 	}
@@ -881,6 +893,29 @@ func validateClefAccountID(id string) error {
 		ok := (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F') || (ch >= '0' && ch <= '9')
 		if !ok {
 			return fmt.Errorf("%w: decision.clef_account_id must contain only hexadecimal characters", ErrInvalidConfig)
+		}
+	}
+	return nil
+}
+
+// ValidateWorkersAIModelID validates Cloudflare Workers AI model identifiers in strict
+// "@cf/<org>/<model>" or "@hf/<org>/<model>" form, rejecting path traversal or URL metacharacters.
+func ValidateWorkersAIModelID(model string) error {
+	m := strings.TrimSpace(model)
+	parts := strings.Split(m, "/")
+	if len(parts) != 3 || (parts[0] != "@cf" && parts[0] != "@hf") {
+		return fmt.Errorf("unsupported decision.clef_model %q (expected @cf/<org>/<model> or @hf/<org>/<model>)", model)
+	}
+	for _, seg := range parts[1:] {
+		if seg == "" || seg == "." || seg == ".." || len(seg) > 64 {
+			return fmt.Errorf("invalid segment in decision.clef_model %q", model)
+		}
+		for i := 0; i < len(seg); i++ {
+			ch := seg[i]
+			ok := (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' || ch == '.'
+			if !ok {
+				return fmt.Errorf("disallowed character in decision.clef_model %q", model)
+			}
 		}
 	}
 	return nil

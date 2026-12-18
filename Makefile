@@ -1,7 +1,7 @@
 GO ?= $(shell if [ -x "$$HOME/.local/go1.27.5/bin/go" ]; then echo "$$HOME/.local/go1.27.5/bin/go"; else command -v go 2>/dev/null || echo go; fi)
 VERSION ?= 0.2.0
 
-.PHONY: gates test race vet fuzz bench visual-offline build-all icons package-macos package-windows package-linux tidy fmt
+.PHONY: gates test race vet fuzz bench visual-offline build-all icons package-macos package-windows package-linux package-thin package-bundled tidy fmt
 
 tidy:
 	GOTOOLCHAIN=local $(GO) mod tidy
@@ -51,13 +51,28 @@ build-all:
 	GOTOOLCHAIN=local CGO_ENABLED=0 GOOS=windows GOARCH=arm64 $(GO) build -o bin/windows-arm64/ ./cmd/dive-broker ./cmd/dive-supervisor ./cmd/dive-runtime ./cmd/dive-mcp
 
 package-macos:
-	GO_BIN="$(GO)" VERSION="$(VERSION)" ARCH=arm64 ./scripts/package_macos.sh
-	GO_BIN="$(GO)" VERSION="$(VERSION)" ARCH=amd64 ./scripts/package_macos.sh
+	GO_BIN="$(GO)" VERSION="$(VERSION)" BUNDLE_MODE="$(or $(BUNDLE_MODE),thin)" ARCH=arm64 ./scripts/package_macos.sh
+	GO_BIN="$(GO)" VERSION="$(VERSION)" BUNDLE_MODE="$(or $(BUNDLE_MODE),thin)" ARCH=amd64 ./scripts/package_macos.sh
 
 package-windows:
-	GO_BIN="$(GO)" VERSION="$(VERSION)" ARCH=amd64 ./scripts/package_windows.sh
-	GO_BIN="$(GO)" VERSION="$(VERSION)" ARCH=arm64 ./scripts/package_windows.sh
+	GO_BIN="$(GO)" VERSION="$(VERSION)" BUNDLE_MODE="$(or $(BUNDLE_MODE),thin)" ARCH=amd64 ./scripts/package_windows.sh
+	GO_BIN="$(GO)" VERSION="$(VERSION)" BUNDLE_MODE="$(or $(BUNDLE_MODE),thin)" ARCH=arm64 ./scripts/package_windows.sh
 
 package-linux:
-	GO_BIN="$(GO)" VERSION="$(VERSION)" ARCH=amd64 ./scripts/package_linux.sh
-	GO_BIN="$(GO)" VERSION="$(VERSION)" ARCH=arm64 ./scripts/package_linux.sh
+	GO_BIN="$(GO)" VERSION="$(VERSION)" BUNDLE_MODE="$(or $(BUNDLE_MODE),thin)" ARCH=amd64 ./scripts/package_linux.sh
+	GO_BIN="$(GO)" VERSION="$(VERSION)" BUNDLE_MODE="$(or $(BUNDLE_MODE),thin)" ARCH=arm64 ./scripts/package_linux.sh
+
+package-thin:
+	$(MAKE) VERSION="$(VERSION)" BUNDLE_MODE=thin package-macos package-windows package-linux
+
+package-bundled:
+	@root="$${LOCAL_LLM_ROOT:-dist}"; \
+	for target in darwin-arm64 windows-amd64 windows-arm64 linux-amd64 linux-arm64; do \
+	  dir="$${root}/local-llm-$${target}"; \
+	  test -d "$$dir" || { echo "Missing per-target staging dir $$dir (run OS=$${target%-*} ARCH=$${target#*-} OUT_DIR=$$dir ./scripts/fetch_local_llm_bundle.sh)"; exit 1; }; \
+	done
+	GO_BIN="$(GO)" VERSION="$(VERSION)" BUNDLE_MODE=bundled LOCAL_LLM_DIR="$${LOCAL_LLM_ROOT:-dist}/local-llm-darwin-arm64" ARCH=arm64 ./scripts/package_macos.sh
+	GO_BIN="$(GO)" VERSION="$(VERSION)" BUNDLE_MODE=bundled LOCAL_LLM_DIR="$${LOCAL_LLM_ROOT:-dist}/local-llm-windows-amd64" ARCH=amd64 ./scripts/package_windows.sh
+	GO_BIN="$(GO)" VERSION="$(VERSION)" BUNDLE_MODE=bundled LOCAL_LLM_DIR="$${LOCAL_LLM_ROOT:-dist}/local-llm-windows-arm64" ARCH=arm64 ./scripts/package_windows.sh
+	GO_BIN="$(GO)" VERSION="$(VERSION)" BUNDLE_MODE=bundled LOCAL_LLM_DIR="$${LOCAL_LLM_ROOT:-dist}/local-llm-linux-amd64" ARCH=amd64 ./scripts/package_linux.sh
+	GO_BIN="$(GO)" VERSION="$(VERSION)" BUNDLE_MODE=bundled LOCAL_LLM_DIR="$${LOCAL_LLM_ROOT:-dist}/local-llm-linux-arm64" ARCH=arm64 ./scripts/package_linux.sh

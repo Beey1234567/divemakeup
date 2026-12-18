@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"flag"
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -17,6 +19,21 @@ import (
 	"github.com/web-casa/divemakeup/internal/domain"
 	"github.com/web-casa/divemakeup/internal/ipc"
 )
+
+//go:embed app-icon.png
+var approvalAppIconPNG []byte
+
+func approvalHeaderTitle() string {
+	for _, env := range []string{"DIVE_LANG", "LC_ALL", "LC_MESSAGES", "LANG"} {
+		if v := strings.ToLower(strings.TrimSpace(os.Getenv(env))); v != "" {
+			if strings.HasPrefix(v, "zh") {
+				return "高危操作安全确认"
+			}
+			break
+		}
+	}
+	return "Security Approval Required"
+}
 
 // ApprovalPrompt is the minimal structured payload rendered by the isolated dive-approval process.
 // By architecture rule (Pi P0-1 / AGENTS.md §2.3), this binary NEVER imports internal/dsl,
@@ -434,7 +451,7 @@ func RenderApproval(m *ApprovalModel) {
 				})
 				ui.Watch(m.ChallengeSeq.Get, func(_, _ uint64) { probe.Repaint() })
 				ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-					ui.Text("Security Approval Required / 高危操作确认").Style(approvalTitle)
+					ui.Text(approvalHeaderTitle()).Style(approvalTitle)
 					ui.Text(m.MetaText).Style(approvalMeta)
 					ui.Text(m.SummaryText).Style(approvalBody)
 					ui.Show(func() bool { return m.EchoText != nil && m.EchoText.Get() != "" }, func() {
@@ -574,6 +591,9 @@ func runPersistentApprovalUI(client *ipc.Client, logger *slog.Logger) {
 		opts.Hidden = true
 		w := mygo.NewWindow(opts)
 		w.SetContentProtection(true)
+		if len(approvalAppIconPNG) > 0 {
+			_ = w.SetIcon(approvalAppIconPNG)
+		}
 		w.OnShow(func() {
 			model.MarkShown()
 		})
@@ -719,6 +739,9 @@ func runSingleApprovalUI(model *ApprovalModel, logger *slog.Logger) {
 	mygo.App.WhenReady(func() {
 		w := mygo.NewWindow(ApprovalWindowOptions(model))
 		w.SetContentProtection(true)
+		if len(approvalAppIconPNG) > 0 {
+			_ = w.SetIcon(approvalAppIconPNG)
+		}
 		w.OnShow(func() {
 			model.MarkShown()
 		})

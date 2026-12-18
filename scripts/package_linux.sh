@@ -43,6 +43,19 @@ OUT_ABS="$(cd "$OUT_DIR" && pwd)"
 
 REQUIRE_DEB="${REQUIRE_DEB:-0}"
 REQUIRE_RPM="${REQUIRE_RPM:-0}"
+BUNDLE_MODE="${BUNDLE_MODE:-thin}"
+case "$BUNDLE_MODE" in
+  thin|bundled) ;;
+  *)
+    echo "FAIL: unsupported BUNDLE_MODE '$BUNDLE_MODE' (expected thin or bundled)" >&2
+    exit 1
+    ;;
+esac
+LOCAL_LLM_DIR="${LOCAL_LLM_DIR:-}"
+FLAVOR_SUFFIX=""
+if [[ "$BUNDLE_MODE" == "bundled" ]]; then
+  FLAVOR_SUFFIX="-bundled"
+fi
 
 # Convert semver to Debian & RPM compliant version/release fields:
 # e.g., 0.2.0       -> DEB=0.2.0,       RPM_VER=0.2.0, RPM_REL=1
@@ -62,11 +75,11 @@ fi
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf -- "$WORK_DIR"' EXIT
 
-STAGE_NAME="DiveMakeup-${VERSION}-linux-${ARCH}-preview"
+STAGE_NAME="DiveMakeup-${VERSION}-linux-${ARCH}${FLAVOR_SUFFIX}-preview"
 STAGE_DIR="${WORK_DIR}/${STAGE_NAME}"
 mkdir -p "$STAGE_DIR"
 
-echo "=== Packaging Dive Makeup ${VERSION} (Linux Preview) for linux/${ARCH} (CGO_ENABLED=0) ==="
+echo "=== Packaging Dive Makeup ${VERSION} (${BUNDLE_MODE}, Linux Preview) for linux/${ARCH} (CGO_ENABLED=0) ==="
 
 if [[ ! -f packaging/assets/icon-1024.png ]]; then
   "$GO" run ./scripts/gen_icons.go
@@ -98,6 +111,27 @@ cp packaging/linux/divemakeup.desktop.tmpl "${STAGE_DIR}/divemakeup.desktop"
 if [[ -f LICENSE ]]; then cp LICENSE "${STAGE_DIR}/LICENSE"; fi
 if [[ -f THIRD_PARTY_NOTICES.md ]]; then cp THIRD_PARTY_NOTICES.md "${STAGE_DIR}/THIRD_PARTY_NOTICES.md"; fi
 if [[ -f README.md ]]; then cp README.md "${STAGE_DIR}/README.md"; fi
+
+if [[ "$BUNDLE_MODE" == "bundled" ]]; then
+  if [[ -z "$LOCAL_LLM_DIR" || ! -d "$LOCAL_LLM_DIR" ]]; then
+    echo "FAIL: BUNDLE_MODE=bundled requires LOCAL_LLM_DIR containing bin/llama-server and models/*.gguf" >&2
+    exit 1
+  fi
+  if [[ ! -f "${LOCAL_LLM_DIR}/bin/llama-server" ]] || ! compgen -G "${LOCAL_LLM_DIR}/models/*.gguf" >/dev/null; then
+    echo "FAIL: LOCAL_LLM_DIR (${LOCAL_LLM_DIR}) must contain bin/llama-server and models/*.gguf" >&2
+    exit 1
+  fi
+  echo "  -> Staging bundled local LLM runtime & preloaded models into local-llm/"
+  mkdir -p "${STAGE_DIR}/local-llm/bin" "${STAGE_DIR}/local-llm/models"
+  cp -R "${LOCAL_LLM_DIR}/bin/." "${STAGE_DIR}/local-llm/bin/"
+  cp -R "${LOCAL_LLM_DIR}/models/." "${STAGE_DIR}/local-llm/models/"
+  if [[ -d "${LOCAL_LLM_DIR}/licenses" ]]; then
+    mkdir -p "${STAGE_DIR}/local-llm/licenses"
+    cp -R "${LOCAL_LLM_DIR}/licenses/." "${STAGE_DIR}/local-llm/licenses/"
+  fi
+  chmod 0755 "${STAGE_DIR}/local-llm/bin/llama-server"
+  printf '{"flavor":"bundled","version":"%s","os":"linux","arch":"%s"}\n' "$VERSION" "$ARCH" > "${STAGE_DIR}/local-llm/local-llm-manifest.json"
+fi
 
 cat > "${STAGE_DIR}/LINUX-PREVIEW.txt" <<EOF
 Dive Makeup ${VERSION} — Linux Preview (${ARCH})
@@ -133,6 +167,10 @@ mkdir -p "$APP_DIR" "$BIN_DIR" "$DESKTOP_DIR" "$ICON_DIR"
 for bin in dive dive-broker dive-approval dive-supervisor dive-runtime dive-mcp dive-launcher; do
   install -m 0755 "${SRC_DIR}/${bin}" "${APP_DIR}/${bin}"
 done
+if [[ -d "${SRC_DIR}/local-llm" ]]; then
+  rm -rf "${APP_DIR}/local-llm"
+  cp -R "${SRC_DIR}/local-llm" "${APP_DIR}/local-llm"
+fi
 install -m 0644 "${SRC_DIR}/divemakeup.png" "${ICON_DIR}/divemakeup.png"
 sed "s|/opt/divemakeup/dive-launcher|${APP_DIR}/dive-launcher|g" "${SRC_DIR}/divemakeup.desktop" > "${DESKTOP_DIR}/divemakeup.desktop"
 ln -sf "${APP_DIR}/dive-launcher" "${BIN_DIR}/divemakeup"
@@ -166,6 +204,9 @@ if command -v dpkg-deb >/dev/null 2>&1; then
   for bin in "${ALL_CMDS[@]}"; do
     install -m 0755 "${STAGE_DIR}/${bin}" "${DEB_ROOT}/opt/divemakeup/${bin}"
   done
+  if [[ -d "${STAGE_DIR}/local-llm" ]]; then
+    cp -R "${STAGE_DIR}/local-llm" "${DEB_ROOT}/opt/divemakeup/local-llm"
+  fi
   ln -s /opt/divemakeup/dive-launcher "${DEB_ROOT}/usr/bin/divemakeup"
   install -m 0644 "${STAGE_DIR}/divemakeup.desktop" "${DEB_ROOT}/usr/share/applications/divemakeup.desktop"
   install -m 0644 "${STAGE_DIR}/divemakeup.png" "${DEB_ROOT}/usr/share/pixmaps/divemakeup.png"
@@ -220,6 +261,13 @@ if command -v rpmbuild >/dev/null 2>&1; then
   RPM_SRC="${RPM_TOP}/SOURCES/${STAGE_NAME}"
   cp -a "$STAGE_DIR" "$RPM_SRC"
 
+  RPM_LOCAL_LLM_INSTALL=""
+  RPM_LOCAL_LLM_FILES=""
+  if [[ -d "${STAGE_DIR}/local-llm" ]]; then
+    RPM_LOCAL_LLM_INSTALL="cp -R \"${RPM_SRC}/local-llm\" \"%{buildroot}/opt/divemakeup/local-llm\""
+    RPM_LOCAL_LLM_FILES="/opt/divemakeup/local-llm"
+  fi
+
   SPEC_FILE="${RPM_TOP}/SPECS/divemakeup.spec"
   cat > "$SPEC_FILE" <<EOF
 %global debug_package %{nil}
@@ -253,6 +301,7 @@ mkdir -p %{buildroot}/usr/share/doc/divemakeup
 for bin in dive dive-broker dive-approval dive-supervisor dive-runtime dive-mcp dive-launcher; do
   install -m 0755 "${RPM_SRC}/\${bin}" "%{buildroot}/opt/divemakeup/\${bin}"
 done
+${RPM_LOCAL_LLM_INSTALL}
 ln -s /opt/divemakeup/dive-launcher %{buildroot}/usr/bin/divemakeup
 install -m 0644 "${RPM_SRC}/divemakeup.desktop" %{buildroot}/usr/share/applications/divemakeup.desktop
 install -m 0644 "${RPM_SRC}/divemakeup.png" %{buildroot}/usr/share/pixmaps/divemakeup.png
@@ -274,6 +323,7 @@ fi
 /opt/divemakeup/dive-runtime
 /opt/divemakeup/dive-mcp
 /opt/divemakeup/dive-launcher
+${RPM_LOCAL_LLM_FILES}
 /usr/bin/divemakeup
 /usr/share/applications/divemakeup.desktop
 /usr/share/pixmaps/divemakeup.png
@@ -305,15 +355,16 @@ else
   echo "  -> Skipping .rpm (rpmbuild not found)"
 fi
 
-SUM_FILE="${OUT_ABS}/SHA256SUMS-linux-${ARCH}.txt"
+SUM_NAME="SHA256SUMS-linux-${ARCH}${FLAVOR_SUFFIX}.txt"
+SUM_FILE="${OUT_ABS}/${SUM_NAME}"
 : > "$SUM_FILE"
 (
   cd "$OUT_ABS"
   for art in "${ARTIFACTS[@]}"; do
     if command -v sha256sum >/dev/null 2>&1; then
-      sha256sum "$art" >> "SHA256SUMS-linux-${ARCH}.txt"
+      sha256sum "$art" >> "$SUM_NAME"
     else
-      LC_ALL=C shasum -a 256 "$art" >> "SHA256SUMS-linux-${ARCH}.txt"
+      LC_ALL=C shasum -a 256 "$art" >> "$SUM_NAME"
     fi
   done
 )

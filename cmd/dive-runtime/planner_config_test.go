@@ -21,7 +21,7 @@ func TestResolveClassicPlannerFromPersistedL3PlannerConfig(t *testing.T) {
 	cfg.Planner.Enabled = true
 	cfg.Planner.Protocol = config.CustomProtocolOpenAI
 	cfg.Planner.BaseURL = "https://api.deepseek.com/v1"
-	cfg.Planner.Model = "deepseek-reasoner"
+	cfg.Planner.Model = "deepseek-v4-pro"
 	if err := store.Save(cfg); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
@@ -46,7 +46,7 @@ func TestResolveClassicPlannerFromPersistedL3PlannerConfig(t *testing.T) {
 	if res.Endpoint != "https://api.deepseek.com/v1/chat/completions" {
 		t.Fatalf("expected normalized /chat/completions endpoint, got %q", res.Endpoint)
 	}
-	if res.Model != "deepseek-reasoner" || string(res.APIKey) != "sk-deepseek-planner-key" {
+	if res.Model != "deepseek-v4-pro" || string(res.APIKey) != "sk-deepseek-planner-key" {
 		t.Fatalf("unexpected planner resolution: model=%q keyLen=%d", res.Model, len(res.APIKey))
 	}
 }
@@ -60,7 +60,7 @@ func TestResolveClassicPlannerReusesCustomPrimaryWhenDisabled(t *testing.T) {
 	cfg.Provider.Active = config.ProviderCustom
 	cfg.Provider.CustomProtocol = config.CustomProtocolAnthropic
 	cfg.Provider.CustomBaseURL = "https://api.anthropic.com/v1"
-	cfg.Provider.CustomModel = "claude-sonnet-4-6"
+	cfg.Provider.CustomModel = "claude-sonnet-5-5"
 	if err := store.Save(cfg); err != nil {
 		t.Fatalf("Save: %v", err)
 	}

@@ -12,7 +12,7 @@ import (
 // Fallback, and Planner CLI Bridge (ADR-0006).
 func (c Config) validateV030Extensions() error {
 	switch c.Profile {
-	case "", ProfileCustom, ProfileLocalPrivacy, ProfileHybridValue, ProfileCloudFlagship, ProfileOfflineTutor:
+	case "", ProfileCustom, ProfileFreeCloud, ProfileLocalPrivacy, ProfileHybridValue, ProfileCloudFlagship, ProfileOfflineTutor:
 	default:
 		return fmt.Errorf("%w: unsupported profile %q", ErrInvalidConfig, c.Profile)
 	}
@@ -214,11 +214,27 @@ func ApplyProfile(base Config, id ProfileID) Config {
 	cfg := base.Clone()
 	cfg.Profile = id
 	switch id {
+	case ProfileFreeCloud:
+		cfg.Provider.Active = ProviderCustom
+		cfg.Provider.CustomProtocol = CustomProtocolOpenAI
+		cfg.Provider.CustomBaseURL = "https://generativelanguage.googleapis.com/v1beta/openai"
+		cfg.Provider.CustomModel = "gemini-3.8-flash"
+		cfg.Provider.DisableThinking = false
+		cfg.Decision.Strategy = DecisionStrategyLocalFirst
+		cfg.Decision.Backend = DecisionBackendStructured
+		cfg.Decision.VerifyMode = VerifyModeOSOnly
+		cfg.Decision.StructuredURL = "https://generativelanguage.googleapis.com/v1beta/openai"
+		cfg.Decision.StructuredModel = "gemini-3.5-flash-lite"
+		cfg.Grounding.Enabled = false
+		cfg.Speech.STTEnabled = false
+		cfg.Speech.TTSEnabled = false
+		cfg.Planner.Enabled = false
+		cfg.Fallback.Enabled = false
 	case ProfileLocalPrivacy:
 		cfg.Provider.Active = ProviderCustom
 		cfg.Provider.CustomProtocol = CustomProtocolOpenAI
 		cfg.Provider.CustomBaseURL = "http://127.0.0.1:11434/v1"
-		cfg.Provider.CustomModel = "qwen2.5vl:7b"
+		cfg.Provider.CustomModel = DefaultOllamaVisionModel
 		cfg.Provider.DisableThinking = true
 		cfg.Provider.AllowOllamaRemote = false
 		cfg.Decision.Strategy = DecisionStrategyLocalFirst
@@ -227,7 +243,7 @@ func ApplyProfile(base Config, id ProfileID) Config {
 		cfg.Grounding.Enabled = true
 		cfg.Grounding.Mode = GroundingModeVLMOnly
 		cfg.Grounding.BaseURL = "http://127.0.0.1:11434/v1"
-		cfg.Grounding.Model = "qwen2.5vl:7b"
+		cfg.Grounding.Model = DefaultOllamaVisionModel
 		cfg.Speech.STTEnabled = true
 		cfg.Speech.STTProvider = SpeechSTTLocalWhisper
 		cfg.Speech.STTBaseURL = DefaultSTTBaseURL
@@ -237,7 +253,7 @@ func ApplyProfile(base Config, id ProfileID) Config {
 		cfg.Planner.Enabled = true
 		cfg.Planner.Protocol = CustomProtocolOpenAI
 		cfg.Planner.BaseURL = "http://127.0.0.1:11434/v1"
-		cfg.Planner.Model = "qwen2.5:14b"
+		cfg.Planner.Model = DefaultOllamaPlannerModel
 		cfg.Planner.DisableThinking = true
 		cfg.Fallback.Enabled = false
 	case ProfileHybridValue:
@@ -267,7 +283,7 @@ func ApplyProfile(base Config, id ProfileID) Config {
 		cfg.Planner.Enabled = true
 		cfg.Planner.Protocol = CustomProtocolAnthropic
 		cfg.Planner.BaseURL = "https://api.anthropic.com/v1"
-		cfg.Planner.Model = "claude-sonnet-4-6"
+		cfg.Planner.Model = "claude-sonnet-5-5"
 		cfg.Fallback.Enabled = true
 		cfg.Fallback.FallbackProvider = ProviderGemini
 		cfg.Fallback.MaxRetries = 2
@@ -290,6 +306,7 @@ func ApplyProfile(base Config, id ProfileID) Config {
 func DetectProfile(cfg Config) ProfileID {
 	for _, pid := range []ProfileID{
 		ProfileOfflineTutor,
+		ProfileFreeCloud,
 		ProfileLocalPrivacy,
 		ProfileHybridValue,
 		ProfileCloudFlagship,
@@ -311,6 +328,21 @@ func profileFieldsEqual(a, b Config, pid ProfileID) bool {
 		return a.Decision.EffectiveStrategy() == DecisionStrategyLocalOnly &&
 			a.Decision.EffectiveBackend() == DecisionBackendLocal &&
 			a.Decision.EffectiveVerifyMode() == VerifyModeOSOnly &&
+			!a.Grounding.Enabled &&
+			!a.Speech.STTEnabled &&
+			!a.Speech.TTSEnabled &&
+			!a.Planner.Enabled &&
+			!a.Fallback.Enabled
+	case ProfileFreeCloud:
+		return a.Provider.EffectiveCustomProtocol() == b.Provider.EffectiveCustomProtocol() &&
+			strings.EqualFold(strings.TrimRight(strings.TrimSpace(a.Provider.CustomBaseURL), "/"), strings.TrimRight(b.Provider.CustomBaseURL, "/")) &&
+			strings.TrimSpace(a.Provider.CustomModel) == b.Provider.CustomModel &&
+			a.Provider.DisableThinking == b.Provider.DisableThinking &&
+			a.Decision.EffectiveStrategy() == DecisionStrategyLocalFirst &&
+			a.Decision.EffectiveBackend() == DecisionBackendStructured &&
+			a.Decision.EffectiveVerifyMode() == b.Decision.EffectiveVerifyMode() &&
+			strings.EqualFold(strings.TrimRight(strings.TrimSpace(a.Decision.StructuredURL), "/"), strings.TrimRight(b.Decision.StructuredURL, "/")) &&
+			strings.TrimSpace(a.Decision.StructuredModel) == b.Decision.StructuredModel &&
 			!a.Grounding.Enabled &&
 			!a.Speech.STTEnabled &&
 			!a.Speech.TTSEnabled &&
@@ -389,6 +421,8 @@ func CheckAPIKeyPrefix(targetProvider string, rawKey []byte) *KeyPrefixMismatch 
 		detected = "google"
 	case bytes.HasPrefix(k, []byte("sk-proj-")):
 		detected = "openai"
+	case bytes.HasPrefix(k, []byte("gsk_")):
+		detected = "groq"
 	}
 	if detected == "" {
 		return nil
@@ -408,13 +442,20 @@ func CheckAPIKeyPrefix(targetProvider string, rawKey []byte) *KeyPrefixMismatch 
 			return &KeyPrefixMismatch{ExpectedVendor: "google", DetectedVendor: detected}
 		}
 	case "qwen", "dashscope":
-		if detected == "anthropic" || detected == "google" || detected == "openrouter" || detected == "openai" {
+		if detected != "" {
 			return &KeyPrefixMismatch{ExpectedVendor: "qwen", DetectedVendor: detected}
 		}
 	case "openrouter", "jev":
 		if detected != "openrouter" {
 			return &KeyPrefixMismatch{ExpectedVendor: "openrouter", DetectedVendor: detected}
 		}
+	case "groq":
+		if detected != "groq" {
+			return &KeyPrefixMismatch{ExpectedVendor: "groq", DetectedVendor: detected}
+		}
+	case "deepseek", "siliconflow":
+		// Reject unambiguous foreign vendor prefixes (Anthropic/OpenRouter/Google/OpenAI-proj/Groq).
+		return &KeyPrefixMismatch{ExpectedVendor: want, DetectedVendor: detected}
 	}
 	return nil
 }

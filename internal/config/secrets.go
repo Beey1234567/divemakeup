@@ -19,6 +19,11 @@ const (
 	SecretKeyQwenAPIKey           SecretKey = "provider.qwen.api_key"
 	SecretKeyGeminiAPIKey         SecretKey = "provider.gemini.api_key"
 	SecretKeyOpenAIAPIKey         SecretKey = "provider.openai.api_key"
+	SecretKeyDeepSeekAPIKey       SecretKey = "provider.deepseek.api_key"
+	SecretKeyAnthropicAPIKey      SecretKey = "provider.anthropic.api_key"
+	SecretKeyOpenRouterAPIKey     SecretKey = "provider.openrouter.api_key"
+	SecretKeyGroqAPIKey           SecretKey = "provider.groq.api_key"
+	SecretKeySiliconFlowAPIKey    SecretKey = "provider.siliconflow.api_key"
 	SecretKeyCustomAPIKey         SecretKey = "provider.custom.api_key"
 	SecretKeyDecisionGeminiAPIKey SecretKey = "decision.gemini.api_key"
 	SecretKeyDecisionClefAPIKey   SecretKey = "decision.clef.api_key"
@@ -38,6 +43,11 @@ func (k SecretKey) Valid() bool {
 	case SecretKeyQwenAPIKey,
 		SecretKeyGeminiAPIKey,
 		SecretKeyOpenAIAPIKey,
+		SecretKeyDeepSeekAPIKey,
+		SecretKeyAnthropicAPIKey,
+		SecretKeyOpenRouterAPIKey,
+		SecretKeyGroqAPIKey,
+		SecretKeySiliconFlowAPIKey,
 		SecretKeyCustomAPIKey,
 		SecretKeyDecisionGeminiAPIKey,
 		SecretKeyDecisionClefAPIKey,
@@ -188,6 +198,16 @@ func VendorFallbackSecretKeyForURL(rawURL string) SecretKey {
 		return SecretKeyGeminiAPIKey
 	case "dashscope.aliyuncs.com", "dashscope-intl.aliyuncs.com":
 		return SecretKeyQwenAPIKey
+	case "api.deepseek.com":
+		return SecretKeyDeepSeekAPIKey
+	case "api.anthropic.com":
+		return SecretKeyAnthropicAPIKey
+	case "openrouter.ai":
+		return SecretKeyOpenRouterAPIKey
+	case "api.groq.com":
+		return SecretKeyGroqAPIKey
+	case "api.siliconflow.cn", "api.siliconflow.com":
+		return SecretKeySiliconFlowAPIKey
 	default:
 		return ""
 	}
@@ -216,7 +236,11 @@ func FallbackSecretKeyForDecision(d DecisionConfig) SecretKey {
 		}
 		return VendorFallbackSecretKeyForURL(u)
 	case DecisionBackendJev:
-		return VendorFallbackSecretKeyForURL(d.JevURL)
+		u := strings.TrimSpace(d.JevURL)
+		if u == "" {
+			u = DefaultDecisionJevURL
+		}
+		return VendorFallbackSecretKeyForURL(u)
 	default:
 		return ""
 	}

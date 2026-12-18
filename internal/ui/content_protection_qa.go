@@ -10,4 +10,6 @@ import "github.com/egoist/mygo"
 // scripts/check_gates.sh and all release packaging scripts.
 const qaVisibleForBlackbox = true
 
-func applyWindowContentProtection(_ *mygo.Window) {}
+func applyNormalWindowProtection(_ *mygo.Window, _ bool, _ bool) {}
+
+func applyOverlayWindowProtection(_ *mygo.Window, _ bool) {}

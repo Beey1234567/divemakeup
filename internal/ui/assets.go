@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"sync"
 
+	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -114,4 +115,33 @@ func renderSandboxThumb(id string) {
 	).Children(func() {
 		renderArt(sandboxArtFor(id), 60, 40)
 	})
+}
+
+var (
+	appIconOnce sync.Once
+	appIconRaw  []byte
+)
+
+// appIconPNGBytes returns the embedded 256x256 Dive Makeup icon PNG bytes.
+func appIconPNGBytes() []byte {
+	appIconOnce.Do(func() {
+		data, err := assetFS.ReadFile("assets/app-icon.png")
+		if err != nil {
+			slog.Warn("embedded app-icon.png missing", "err", err)
+			return
+		}
+		appIconRaw = data
+	})
+	return appIconRaw
+}
+
+// applyWindowAppIcon sets the Dive Makeup brand logo on the native window titlebar and taskbar
+// (Win32 WM_SETICON ICON_SMALL + ICON_BIG and Linux window icon) alongside PE .rsrc embedding.
+func applyWindowAppIcon(w *mygo.Window) {
+	if w == nil {
+		return
+	}
+	if raw := appIconPNGBytes(); len(raw) > 0 {
+		_ = w.SetIcon(raw)
+	}
 }

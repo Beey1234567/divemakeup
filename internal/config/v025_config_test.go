@@ -129,12 +129,12 @@ func TestV025OpenAIAndCustomProviderValidation(t *testing.T) {
 	cfgDP.Planner.Enabled = true
 	cfgDP.Planner.Protocol = CustomProtocolOpenAI
 	cfgDP.Planner.BaseURL = "https://api.deepseek.com/v1"
-	cfgDP.Planner.Model = "deepseek-reasoner"
+	cfgDP.Planner.Model = "deepseek-v4-pro"
 	if err := cfgDP.Validate(); err != nil {
 		t.Fatalf("valid decision+planner config failed: %v", err)
 	}
 
-	// Reject non-32-hex Clef Account ID (Astra R10), empty Account ID when Clef active, unsupported Clef model, and non-loopback HTTP planner URL.
+	// Reject non-32-hex Clef Account ID (Astra R10), empty Account ID when Clef active, malformed/traversal Clef model, and non-loopback HTTP planner URL.
 	for _, badID := range []string{"../evil", "acct_12345", "", "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"} {
 		badClef := cfgDP.Clone()
 		badClef.Decision.ClefAccountID = badID
@@ -142,10 +142,18 @@ func TestV025OpenAIAndCustomProviderValidation(t *testing.T) {
 			t.Fatalf("R10: expected ErrInvalidConfig for clef_account_id=%q, got %v", badID, err)
 		}
 	}
-	badClefModel := cfgDP.Clone()
-	badClefModel.Decision.ClefModel = "@cf/cloudflare/unknown"
-	if err := badClefModel.Validate(); !errors.Is(err, ErrInvalidConfig) {
-		t.Fatalf("R10: expected ErrInvalidConfig for disallowed clef_model, got %v", err)
+	for _, badM := range []string{"../evil/model", "not-a-cf-model", "@cf/cloudflare/bad?x=1", "@cf/../escape"} {
+		badClefModel := cfgDP.Clone()
+		badClefModel.Decision.ClefModel = badM
+		if err := badClefModel.Validate(); !errors.Is(err, ErrInvalidConfig) {
+			t.Fatalf("R10: expected ErrInvalidConfig for disallowed clef_model=%q, got %v", badM, err)
+		}
+	}
+	// Custom Workers AI models (@cf/<org>/<model>) are permitted.
+	customClef := cfgDP.Clone()
+	customClef.Decision.ClefModel = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+	if err := customClef.Validate(); err != nil {
+		t.Fatalf("expected custom Workers AI model valid, got %v", err)
 	}
 	badPlan := cfgDP.Clone()
 	badPlan.Planner.BaseURL = "http://api.deepseek.com/v1"
@@ -174,7 +182,7 @@ func TestV025OpenAIAndCustomProviderValidation(t *testing.T) {
 	}
 	cfgDP2 := cfgDP.Clone()
 	cfgDP2.Decision.Backend = DecisionBackendGemini
-	cfgDP2.Planner.Model = "deepseek-chat"
+	cfgDP2.Planner.Model = "deepseek-flash"
 	polDP2, err := BuildSessionPolicy(SessionPolicyInput{Config: cfgDP2, SessionID: "s-dp", Epoch: 1, PinnedDisplayID: "d1"})
 	if err != nil {
 		t.Fatalf("BuildSessionPolicy polDP2: %v", err)

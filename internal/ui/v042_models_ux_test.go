@@ -263,10 +263,8 @@ func TestV042HostReconciliationFailureAbortsSaveAndProbesNeverDeleteKeys(t *test
 	tt := mygoui.NewTester(func() { RenderSettings(st) }, 920, 640)
 	defer tt.Close()
 	st.ActiveTab.Set(TabModels)
-	st.ModelsSub.Set(ModelsSubDecision)
+	st.ModelsSub.Set(ModelsSubPlanner)
 	tt.Frame()
-
-	// 1. Edit Planner URL to a different host WITHOUT saving and click Test Connection.
 	// Codex P1-1: probe MUST NOT delete persisted SecretKeyPlannerAPIKey, and MUST exclude it from probe!
 	st.PlannerBaseURL.Set("https://api.anthropic.com/v1")
 	tt.Frame()

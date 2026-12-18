@@ -15,6 +15,14 @@ on:
         required: false
         type: boolean
         default: true
+      bundle_mode:
+        description: "Packaging flavor: thin (lightweight, on-demand local models) or bundled (preloaded llama-server + vision GGUF)"
+        required: false
+        type: choice
+        default: "thin"
+        options:
+          - thin
+          - bundled
 
 permissions:
   contents: read
@@ -28,6 +36,7 @@ jobs:
     outputs:
       version: ${{ steps.ver.outputs.version }}
       tag: ${{ steps.ver.outputs.tag }}
+      bundle_mode: ${{ steps.ver.outputs.bundle_mode }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -43,19 +52,27 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_VERSION: ${{ inputs.version }}
+          INPUT_BUNDLE_MODE: ${{ inputs.bundle_mode }}
           REF_NAME: ${{ github.ref_name }}
         run: |
           if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
             RAW="${INPUT_VERSION#v}"
+            MODE="${INPUT_BUNDLE_MODE:-thin}"
           else
             RAW="${REF_NAME#v}"
+            MODE="thin"
           fi
           if [[ ! "$RAW" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
             echo "FAIL: invalid release version '$RAW'" >&2
             exit 1
           fi
+          if [[ "$MODE" != "thin" && "$MODE" != "bundled" ]]; then
+            echo "FAIL: invalid bundle_mode '$MODE'" >&2
+            exit 1
+          fi
           echo "version=${RAW}" >> "$GITHUB_OUTPUT"
           echo "tag=v${RAW}" >> "$GITHUB_OUTPUT"
+          echo "bundle_mode=${MODE}" >> "$GITHUB_OUTPUT"
 
       - name: Run full Dive Makeup security & build gates
         run: |
@@ -149,6 +166,7 @@ jobs:
         env:
           RELEASE_VERSION: ${{ needs.verify-gates.outputs.version }}
           TARGET_ARCH: ${{ matrix.arch }}
+          BUNDLE_MODE: ${{ needs.verify-gates.outputs.bundle_mode }}
           REQUIRE_MACOS_SIGNING: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.require_macos_signing }}
           APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
           APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
@@ -164,8 +182,18 @@ jobs:
             REQ_SIGN=1
             REQ_NOTARY=1
           fi
+          if [[ "$BUNDLE_MODE" == "bundled" ]]; then
+            if [[ "$TARGET_ARCH" == "amd64" ]]; then
+              echo "Skipping bundled flavor on darwin/amd64 (official llama.cpp prebuilt macOS binary is Apple Silicon arm64 only); building thin instead."
+              BUNDLE_MODE="thin"
+            else
+              OS=darwin ARCH="$TARGET_ARCH" OUT_DIR="$RUNNER_TEMP/local-llm" ./scripts/fetch_local_llm_bundle.sh
+              export LOCAL_LLM_DIR="$RUNNER_TEMP/local-llm"
+            fi
+          fi
           VERSION="$RELEASE_VERSION" \
           ARCH="$TARGET_ARCH" \
+          BUNDLE_MODE="$BUNDLE_MODE" \
           OUT_DIR="dist-release" \
           REQUIRE_SIGNING="$REQ_SIGN" \
           REQUIRE_NOTARIZATION="$REQ_NOTARY" \
@@ -231,11 +259,21 @@ jobs:
         env:
           RELEASE_VERSION: ${{ needs.verify-gates.outputs.version }}
           TARGET_ARCH: ${{ matrix.arch }}
+          BUNDLE_MODE: ${{ needs.verify-gates.outputs.bundle_mode }}
           WINDOWS_SIGN_PASSWORD: ${{ secrets.WINDOWS_SIGN_PFX_PASSWORD }}
         run: |
+          $localLlmDir = ""
+          if ($env:BUNDLE_MODE -eq "bundled") {
+            $localLlmDir = Join-Path $env:RUNNER_TEMP "local-llm"
+            $localLlmDirUnix = ($localLlmDir -replace '\\', '/')
+            bash -lc "OS=windows ARCH='$env:TARGET_ARCH' OUT_DIR='$localLlmDirUnix' ./scripts/fetch_local_llm_bundle.sh"
+            if ($LASTEXITCODE -ne 0) { throw "fetch_local_llm_bundle.sh failed" }
+          }
           ./scripts/package_windows.ps1 `
             -Version $env:RELEASE_VERSION `
             -Arch $env:TARGET_ARCH `
+            -BundleMode $env:BUNDLE_MODE `
+            -LocalLLMDir $localLlmDir `
             -OutDir "dist-release" `
             -GoBin "go" `
             -RequireMsix
@@ -296,26 +334,37 @@ jobs:
         env:
           RELEASE_VERSION: ${{ needs.verify-gates.outputs.version }}
           TARGET_ARCH: ${{ matrix.arch }}
+          BUNDLE_MODE: ${{ needs.verify-gates.outputs.bundle_mode }}
         run: |
           GO_BIN="$(command -v go)"
           export GO_BIN
+          FLAVOR_SUFFIX=""
+          if [[ "$BUNDLE_MODE" == "bundled" ]]; then
+            FLAVOR_SUFFIX="-bundled"
+            OS=linux ARCH="$TARGET_ARCH" OUT_DIR="$RUNNER_TEMP/local-llm" ./scripts/fetch_local_llm_bundle.sh
+            export LOCAL_LLM_DIR="$RUNNER_TEMP/local-llm"
+          fi
           VERSION="$RELEASE_VERSION" \
           ARCH="$TARGET_ARCH" \
+          BUNDLE_MODE="$BUNDLE_MODE" \
           OUT_DIR="dist-release" \
           REQUIRE_DEB=1 \
           REQUIRE_RPM=1 \
           ./scripts/package_linux.sh
-          dpkg-deb --info "dist-release/DiveMakeup-${RELEASE_VERSION}-linux-${TARGET_ARCH}-preview.deb"
-          rpm -qpi "dist-release/DiveMakeup-${RELEASE_VERSION}-linux-${TARGET_ARCH}-preview.rpm"
+          dpkg-deb --info "dist-release/DiveMakeup-${RELEASE_VERSION}-linux-${TARGET_ARCH}${FLAVOR_SUFFIX}-preview.deb"
+          rpm -qpi "dist-release/DiveMakeup-${RELEASE_VERSION}-linux-${TARGET_ARCH}${FLAVOR_SUFFIX}-preview.rpm"
 
       - name: Verify headless dive-launcher CLI on linux/amd64
         if: ${{ matrix.arch == 'amd64' }}
         env:
           RELEASE_VERSION: ${{ needs.verify-gates.outputs.version }}
+          BUNDLE_MODE: ${{ needs.verify-gates.outputs.bundle_mode }}
         run: |
+          FLAVOR_SUFFIX=""
+          if [[ "$BUNDLE_MODE" == "bundled" ]]; then FLAVOR_SUFFIX="-bundled"; fi
           mkdir -p /tmp/divemakeup-rel-linux
-          tar -xzf "dist-release/DiveMakeup-${RELEASE_VERSION}-linux-amd64-preview.tar.gz" -C /tmp/divemakeup-rel-linux
-          LAUNCHER="/tmp/divemakeup-rel-linux/DiveMakeup-${RELEASE_VERSION}-linux-amd64-preview/dive-launcher"
+          tar -xzf "dist-release/DiveMakeup-${RELEASE_VERSION}-linux-amd64${FLAVOR_SUFFIX}-preview.tar.gz" -C /tmp/divemakeup-rel-linux
+          LAUNCHER="/tmp/divemakeup-rel-linux/DiveMakeup-${RELEASE_VERSION}-linux-amd64${FLAVOR_SUFFIX}-preview/dive-launcher"
           "$LAUNCHER" --version
           "$LAUNCHER" --eval
           "$LAUNCHER" --print-mcp-config

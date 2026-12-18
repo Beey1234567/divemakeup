@@ -216,7 +216,7 @@ func (st *ReplayUIState) RefreshFromStore() bool {
 }
 
 // ReplayWindowOptions builds options for the 100% Native GPU Replay timeline window (zero WebView).
-// Caller MUST also call win.SetContentProtection(true) AND pair with capture-side exclusion verification.
+// Caller configures window protection via applyNormalWindowProtection alongside capture-side exclusion.
 func ReplayWindowOptions(state *ReplayUIState) mygo.WindowOptions {
 	title := copyFor(state.Lang.Get()).ReplayTitle
 	return mygo.WindowOptions{
@@ -229,11 +229,11 @@ func ReplayWindowOptions(state *ReplayUIState) mygo.WindowOptions {
 	}
 }
 
-// NewReplayWindow creates the Native GPU Replay window and applies SetContentProtection(true)
-// as defense-in-depth alongside capture-side exclusion verification in EnforceCaptureExclusion.
+// NewReplayWindow creates the Native GPU Replay window and applies window icon;
+// caller applies content protection policy via applyNormalWindowProtection.
 func NewReplayWindow(state *ReplayUIState) *mygo.Window {
 	win := mygo.NewWindow(ReplayWindowOptions(state))
-	applyWindowContentProtection(win)
+	applyWindowAppIcon(win)
 	return win
 }
 
