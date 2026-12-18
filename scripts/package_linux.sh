@@ -280,7 +280,6 @@ Release:        ${RPM_REL}
 Summary:        Dive Makeup AI Computer Use Companion (Linux Preview)
 License:        Apache-2.0
 URL:            https://github.com/web-casa/divemakeup
-BuildArch:      ${RPM_ARCH}
 AutoReqProv:    no
 
 %description
@@ -335,7 +334,7 @@ EOF
 
   rpmbuild \
     --define "_topdir ${RPM_TOP}" \
-    --define "_target_cpu ${RPM_ARCH}" \
+    --target "${RPM_ARCH}-linux" \
     -bb "$SPEC_FILE" >/dev/null
 
   BUILT_RPM="$(find "${RPM_TOP}/RPMS" -name '*.rpm' -type f | head -n 1)"
