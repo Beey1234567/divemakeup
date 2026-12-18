@@ -24,7 +24,7 @@
 <p>
   <a href="#为什么选择-dive-makeup-作为-skydive-开源替代">Skydive 替代对比</a> ·
   <a href="#产品真实截图">产品截图</a> ·
-  <a href="#v041-核心升级">v0.4.1 升级亮点</a> ·
+  <a href="#v042-核心升级">v0.4.2 升级亮点</a> ·
   <a href="#下载与平台支持">下载安装</a> ·
   <a href="#快速上手">快速上手</a> ·
   <a href="#多进程纵深隔离架构">架构与安全</a> ·
@@ -40,7 +40,7 @@
 
 如果您喜欢 **OpenAI Skydive** 的实时屏幕画圈指引与语音桌面协作体验，但希望在 **Windows 10/11**、**macOS 14+** 与 **Linux** 上开箱使用，或者需要 **完全开源可审计**、**自带 API Key（BYOK）自由选模型** 与 **$0 本地教学引导**，**Dive Makeup** 正是为此洁净室从零打造的 **Skydive 开源替代方案**：
 
-| 对比维度 | OpenAI Skydive（闭源商业版） | Dive Makeup v0.4.1（开源跨平台替代方案） |
+| 对比维度 | OpenAI Skydive（闭源商业版） | Dive Makeup v0.4.2（开源跨平台替代方案） |
 | :--- | :--- | :--- |
 | **系统支持** | 首发仅限 macOS 26+ | **macOS 14+ (`arm64`/`amd64`)**、**Windows 10/11 (`amd64`/`arm64`)**、**Linux Wayland &amp; X11 (`amd64`/`arm64`)** |
 | **开源与架构** | ChatGPT 内嵌闭源客户端 | **100% 洁净室 Apache-2.0** 纯 Go + MyGo `v1.0.0-beta.14` 原生 GPU（约 30 MB 内存，零 Electron / WebView） |
@@ -52,13 +52,13 @@
 
 ## 产品真实截图
 
-以下截图全部采集自 Dive Makeup `v0.4.0` 在真实 macOS 14、真实 Windows 11 桌面与 MyGo 原生 GPU 渲染器中的实际运行画面：
+以下截图全部采集自 Dive Makeup `v0.4.2` 在真实 macOS 14 Sonoma（2× Retina CoreText 苹方 / SF Pro 原生字体）与 Windows 11 24H2（Direct3D 11）上的实际运行画面：
 
 <table>
   <tr>
     <td width="50%" align="center">
       <img src="./docs/screenshots/zh/macos-real-desktop.png" width="100%" alt="Dive Makeup 悬浮控制条运行在真实 macOS 14 Sonoma 桌面" />
-      <br /><sub><strong>macOS 14 Sonoma 真机桌面</strong> — 原生状态栏图标 + 透明悬浮 LiveBar 控制条</sub>
+      <br /><sub><strong>macOS 14 Sonoma 真机桌面（2× Retina）</strong> — 原生菜单栏 + 透明悬浮 LiveBar 控制条</sub>
     </td>
     <td width="50%" align="center">
       <img src="./docs/screenshots/zh/windows-real-desktop.png" width="100%" alt="Dive Makeup 运行在真实 Windows 11 24H2 桌面" />
@@ -67,18 +67,18 @@
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/zh/control-center-models.png" width="100%" alt="Dive Makeup 控制中心四层模型与密钥配置" />
-      <br /><sub><strong>四层模型中心（实时对话）</strong> — 通义千问、Gemini Live、OpenAI Realtime 与自定义模型</sub>
+      <img src="./docs/screenshots/zh/control-center-models.png" width="100%" alt="Dive Makeup 控制中心主模型与一键场景画像" />
+      <br /><sub><strong>模型与密钥（主模型）</strong> — 4 套一键场景画像 + 通义千问、Gemini Live、OpenAI Realtime 与自定义模型</sub>
     </td>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/zh/control-center-decision.png" width="100%" alt="Dive Makeup L1 决策模型路由配置" />
-      <br /><sub><strong>L0/L1 决策路由</strong> — 本地规则、Gemini Decision 2、Cloudflare Clef 与快速结构化模型</sub>
+      <img src="./docs/screenshots/zh/control-center-decision.png" width="100%" alt="Dive Makeup 进阶分工与 L1 决策、L2 定位、L3 规划路由配置" />
+      <br /><sub><strong>进阶分工（L1 / L2 / L3）</strong> — 独立配置 L1 决策路由、L2 视觉定位、L3 深度规划与语音链路</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/zh/control-center-grounding.png" width="100%" alt="Dive Makeup 一键场景画像与 L2 视觉定位" />
-      <br /><sub><strong>一键场景画像与 L2 定位</strong> — 离线练习 / 本地隐私 / 混合推荐 / 云端旗舰 + AX → VLM 混合解析</sub>
+      <img src="./docs/screenshots/zh/control-center-grounding.png" width="100%" alt="Dive Makeup 服务商密钥保险库" />
+      <br /><sub><strong>服务商密钥保险库</strong> — 全部 API Key 统一存放在系统凭据库，支持逐项连通性测试</sub>
     </td>
     <td width="50%" align="center">
       <img src="./docs/screenshots/zh/control-center-permissions.png" width="100%" alt="Dive Makeup 屏幕与权限可视化多显示器卡片" />
@@ -87,8 +87,8 @@
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/zh/tutor-overlay-sandbox.png" width="100%" alt="Dive Makeup 透明矢量标注沙盒界面" />
-      <br /><sub><strong>白板 DSL v2 透明标注</strong> — 零密钥离线练习沙盒上的矢量高亮、圆圈与指示标签</sub>
+      <img src="./docs/screenshots/zh/isolated-approval.png" width="100%" alt="Dive Makeup M1.5 独立隔离审批窗" />
+      <br /><sub><strong>M1.5 独立隔离审批窗</strong> — 独立进程运行，强制读到底部 + 350ms 武装全新鼠标点击确认</sub>
     </td>
     <td width="50%" align="center">
       <img src="./docs/screenshots/zh/replay-timeline.png" width="100%" alt="Dive Makeup 原生 GPU 回放时间轴" />
@@ -97,14 +97,33 @@
   </tr>
 </table>
 
+<details>
+<summary><strong>更多 2× Retina 实机画面（首次欢迎引导与隐私预算防线）</strong></summary>
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/zh/onboarding-welcome.png" width="100%" alt="Dive Makeup 首次欢迎引导页" />
+      <br /><sub><strong>零门槛首次引导</strong> — 默认 M1 只读教学说明与零密钥离线练习沙盒入口</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/zh/control-center-privacy.png" width="100%" alt="Dive Makeup 隐私与预算护栏设置" />
+      <br /><sub><strong>隐私与预算防线</strong> — 密码管理器自动暂停采集、单应用 Private Mode 与每日费用上限</sub>
+    </td>
+  </tr>
+</table>
+
+</details>
+
 ---
 
-## v0.4.1 核心升级
+## v0.4.2 核心升级
 
-`v0.4.1` 将桌面渲染引擎升级至 **MyGo `v1.0.0-beta.14`**，全面强化日常可靠性、模型能力透明度与纵深安全防线（对抗安全矩阵扩展至 **S01–S32**）：
+`v0.4.2` 基于 **MyGo `v1.0.0-beta.14`** 全面重构了模型配置体验，新增 Glacier Silk 质感视觉打磨与 Apple Developer ID 签名公证正式版，并将对抗安全矩阵强化至 **S01–S32**：
 
-| 能力支柱 | v0.4.1 已落地能力 |
+| 能力支柱 | v0.4.1 – v0.4.2 已落地能力 |
 | :--- | :--- |
+| **Glacier Silk 视觉与三栏模型中心** | 将 **模型与密钥** 重构为清晰的 **主模型（含 4 套一键场景画像）/ 进阶分工（L1/L2/L3 与语音）/ 服务商密钥保险库** 三页签，搭配 Fluent 质感冰川表面与 macOS CoreText / Windows DirectWrite 2× 高分字体。 |
 | **MyGo `beta.14` 与交互式配置** | **控制中心 → 常规** 新增原生 `ui.ShortcutRecorder` 快捷键录制器（先注册新键再注销旧键的原子热替换 + 系统冲突拦截与失败回滚）；**关于** 页新增纯按需手动 **检查更新**（零后台联网、SSRF 严格锁死官方 Release API）。 |
 | **实时能力目录与 Harness 韧性** | 内置实时多模态能力目录（显式标注 GLM 视频模式无 Function Calling 等限制、强化 OpenAI `gpt-realtime-2.1` 协议契约测试）；Classic 引擎新增结构化澄清暂停（`RunPausedClarification`）、3 轮未提交规划拒绝熔断、排除边缘 8% 的屏幕无变化提示与 Fail-Closed 断点续跑校验（`CheckpointState`）。 |
 | **纵深安全体系（S01–S32）** | 新增不可绕过的 **`window_close` 硬下限**（拦截 `Cmd+Q` / `Ctrl+Q` / `Alt+F4` / `Cmd+W` / `Ctrl+W` / `AXCloseButton` 及 8 语种关闭窗口/退出应用操作）、Broker 可信边界一次性热键归一化（`primary+x`、`shift+enter`）、`<=150ms` 有界落稳单次 `VerifyTargetPatchStable`（漂移永久拒绝绝不重试）与可选 `<=24px` 有界微抖动死区。 |
@@ -189,9 +208,9 @@ go build -o bin/ ./cmd/...
 ./scripts/check_third_party_licenses.sh
 
 # 本地构建可复现桌面安装包
-VERSION=0.4.1 ARCH=arm64 ./scripts/package_macos.sh
-VERSION=0.4.1 ARCH=amd64 ./scripts/package_windows.sh
-VERSION=0.4.1 ARCH=amd64 ./scripts/package_linux.sh
+VERSION=0.4.2 ARCH=arm64 ./scripts/package_macos.sh
+VERSION=0.4.2 ARCH=amd64 ./scripts/package_windows.sh
+VERSION=0.4.2 ARCH=amd64 ./scripts/package_linux.sh
 ```
 
 </details>

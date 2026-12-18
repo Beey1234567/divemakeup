@@ -24,7 +24,7 @@
 <p>
   <a href="#looking-for-an-open-source-skydive-alternative">Skydive Alternative</a> ·
   <a href="#product-screenshots">Screenshots</a> ·
-  <a href="#whats-new-in-v041">What's New in v0.4.1</a> ·
+  <a href="#whats-new-in-v042">What's New in v0.4.2</a> ·
   <a href="#downloads--platform-support">Downloads</a> ·
   <a href="#quick-start">Quick Start</a> ·
   <a href="#architecture--isolation">Architecture</a> ·
@@ -40,7 +40,7 @@
 
 If you like the live screen-annotation and voice-guided desktop workflow pioneered by **OpenAI Skydive**, but need **Windows 10/11 &amp; Linux support**, **macOS 14+ compatibility**, **open-source auditability**, or **bring-your-own models (BYOK) &amp; local `$0` tutoring**, **Dive Makeup** is built cleanly from scratch for that exact role:
 
-| Dimension | OpenAI Skydive (Proprietary) | Dive Makeup v0.4.1 (Open-Source Alternative) |
+| Dimension | OpenAI Skydive (Proprietary) | Dive Makeup v0.4.2 (Open-Source Alternative) |
 | :--- | :--- | :--- |
 | **OS Support** | macOS 26+ only at launch | **macOS 14+ (`arm64`/`amd64`)**, **Windows 10/11 (`amd64`/`arm64`)**, **Linux Wayland &amp; X11 (`amd64`/`arm64`)** |
 | **License &amp; Runtime** | Closed-source companion inside ChatGPT | **100% Clean-Room Apache-2.0** pure Go + MyGo `v1.0.0-beta.14` Native GPU (~30 MB RSS, zero Electron / WebView) |
@@ -52,13 +52,13 @@ If you like the live screen-annotation and voice-guided desktop workflow pioneer
 
 ## Product Screenshots
 
-Every screenshot below is captured directly from Dive Makeup `v0.4.0` running natively on real macOS 14, real Windows 11, and MyGo's native GPU renderer.
+Every screenshot below is captured directly from Dive Makeup `v0.4.2` running natively on macOS 14 Sonoma (2× Retina CoreText SF Pro) and Windows 11 24H2 (Direct3D 11).
 
 <table>
   <tr>
     <td width="50%" align="center">
       <img src="./docs/screenshots/en/macos-real-desktop.png" width="100%" alt="Dive Makeup floating LiveBar on real macOS 14 Sonoma desktop" />
-      <br /><sub><strong>Real macOS 14 Sonoma</strong> — Native menu bar icon + floating click-safe LiveBar</sub>
+      <br /><sub><strong>Real macOS 14 Sonoma (2× Retina)</strong> — Native menu bar + floating click-safe LiveBar</sub>
     </td>
     <td width="50%" align="center">
       <img src="./docs/screenshots/en/windows-real-desktop.png" width="100%" alt="Dive Makeup LiveBar and Onboarding on real Windows 11 24H2 desktop" />
@@ -67,18 +67,18 @@ Every screenshot below is captured directly from Dive Makeup `v0.4.0` running na
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/en/control-center-models.png" width="100%" alt="Dive Makeup Control Center 4-Tier Models and Keys" />
-      <br /><sub><strong>4-Tier Model Studio (Realtime)</strong> — Qwen3.8 Omni, Gemini 4 Live, OpenAI Realtime &amp; Custom BYOK</sub>
+      <img src="./docs/screenshots/en/control-center-models.png" width="100%" alt="Dive Makeup Control Center Primary Model and Scene Profiles" />
+      <br /><sub><strong>Models &amp; Keys (Primary)</strong> — One-click profiles + Qwen3.8 Omni, Gemini 4 Live, OpenAI Realtime &amp; Custom BYOK</sub>
     </td>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/en/control-center-decision.png" width="100%" alt="Dive Makeup Control Center L1 Decision Engine" />
-      <br /><sub><strong>L0/L1 Decision Routing</strong> — Local Rules, Gemini Decision 2, Cloudflare Clef &amp; Fast Structured LLM</sub>
+      <img src="./docs/screenshots/en/control-center-decision.png" width="100%" alt="Dive Makeup Control Center Role Routing for L1 Decision, L2 Grounding, and L3 Planner" />
+      <br /><sub><strong>Role Routing (L1 / L2 / L3)</strong> — Independent routing for Decision, Visual Grounding, Deep Planner &amp; Voice</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/en/control-center-grounding.png" width="100%" alt="Dive Makeup Control Center Profiles and L2 Grounding" />
-      <br /><sub><strong>One-Click Profiles &amp; L2 Grounding</strong> — Offline / Local / Hybrid / Flagship + AX → VLM hybrid grounding</sub>
+      <img src="./docs/screenshots/en/control-center-grounding.png" width="100%" alt="Dive Makeup API Keys Vault stored securely in OS Keychain" />
+      <br /><sub><strong>API Keys Vault</strong> — Unified OS Keychain credential storage with per-provider connection probes</sub>
     </td>
     <td width="50%" align="center">
       <img src="./docs/screenshots/en/control-center-permissions.png" width="100%" alt="Dive Makeup Control Center Screen and Permissions with multi-display cards" />
@@ -87,8 +87,8 @@ Every screenshot below is captured directly from Dive Makeup `v0.4.0` running na
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/en/tutor-overlay-sandbox.png" width="100%" alt="Dive Makeup transparent Tutor Whiteboard Overlay on offline practice sandbox" />
-      <br /><sub><strong>Whiteboard DSL v2 Overlay</strong> — Click-through vector callouts over built-in zero-key practice sandboxes</sub>
+      <img src="./docs/screenshots/en/isolated-approval.png" width="100%" alt="Dive Makeup M1.5 Isolated Approval Window with armed fresh pointer gesture" />
+      <br /><sub><strong>M1.5 Isolated Approval Window</strong> — Separate OS process requiring read-to-bottom + 350ms armed click</sub>
     </td>
     <td width="50%" align="center">
       <img src="./docs/screenshots/en/replay-timeline.png" width="100%" alt="Dive Makeup Native GPU Replay Timeline" />
@@ -97,14 +97,33 @@ Every screenshot below is captured directly from Dive Makeup `v0.4.0` running na
   </tr>
 </table>
 
+<details>
+<summary><strong>More 2× Retina Screens (Onboarding Welcome &amp; Privacy Guardrails)</strong></summary>
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/en/onboarding-welcome.png" width="100%" alt="Dive Makeup Onboarding Welcome Wizard" />
+      <br /><sub><strong>Zero-Friction Onboarding</strong> — Read-only M1 tutor intro &amp; instant offline sandbox entry</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/en/control-center-privacy.png" width="100%" alt="Dive Makeup Privacy and Budget Guardrails" />
+      <br /><sub><strong>Privacy &amp; Budget Guardrails</strong> — Password-manager auto-pause, Private Mode &amp; spend caps</sub>
+    </td>
+  </tr>
+</table>
+
+</details>
+
 ---
 
-## What's New in v0.4.1
+## What's New in v0.4.2
 
-`v0.4.1` upgrades the UI engine to **MyGo `v1.0.0-beta.14`** and hardens daily desktop reliability, model capability clarity, and safety guarantees (extending the adversarial matrix to **S01–S32**):
+`v0.4.2` refines the desktop experience on **MyGo `v1.0.0-beta.14`** with a redesigned **Primary / Role Routing / API Keys Vault** configuration workflow, Glacier Silk 2× Retina UI polish, and hardened safety & signing guarantees (adversarial matrix **S01–S32**):
 
-| Pillar | Capabilities Delivered in v0.4.1 |
+| Pillar | Capabilities Delivered in v0.4.1 – v0.4.2 |
 | :--- | :--- |
+| **Glacier Silk UI &amp; Simplified Model Studio** | Rebuilt **Models &amp; Keys** into three focused views (**Primary** with 4 one-click profiles, **Role Routing** for L1/L2/L3 &amp; Voice, and **API Keys Vault** backed by OS Keychain), paired with Fluent-inspired Glacier Silk surfaces and native CoreText/DirectWrite 2× typography. |
 | **MyGo `beta.14` &amp; Interactive Controls** | Native `ui.ShortcutRecorder` in **Control Center → General** with atomic register-new-then-unregister-old rebinding, OS-reserved conflict blocking &amp; rollback, plus strictly opt-in **Check for Updates** in **About** (zero background network, SSRF-hardened official release API). |
 | **Realtime Capability Catalog &amp; Harness** | Explicit modality/function-calling capability matrix (flagging GLM video-FC limitations &amp; verifying OpenAI `gpt-realtime-2.1` wire contracts), typed `RunPausedClarification` pauses, 3-turn unsubmitted planner refusal circuit breaker, interior-masked unchanged-screen advisory, and fail-closed `CheckpointState` resume. |
 | **Defense-in-Depth Safety (S01–S32)** | Non-bypassable **`window_close` hard floor** (`Cmd+Q` / `Ctrl+Q` / `Alt+F4` / `Cmd+W` / `Ctrl+W` / `AXCloseButton` / 8-language close phrases), single trusted-boundary hotkey canonicalization (`primary+x`, `shift+enter`), pre-dispatch bounded `<=150ms` settle `VerifyTargetPatchStable` (never revives a drift mismatch), and bounded opt-in `<=24px` gentle mouse jitter dead-zone. |
@@ -189,9 +208,9 @@ go build -o bin/ ./cmd/...
 ./scripts/check_third_party_licenses.sh
 
 # Build reproducible installers locally
-VERSION=0.4.1 ARCH=arm64 ./scripts/package_macos.sh
-VERSION=0.4.1 ARCH=amd64 ./scripts/package_windows.sh
-VERSION=0.4.1 ARCH=amd64 ./scripts/package_linux.sh
+VERSION=0.4.2 ARCH=arm64 ./scripts/package_macos.sh
+VERSION=0.4.2 ARCH=amd64 ./scripts/package_windows.sh
+VERSION=0.4.2 ARCH=amd64 ./scripts/package_linux.sh
 ```
 
 </details>
