@@ -1121,7 +1121,7 @@ func renderModelsTabV042(ctx *ui.Context, state *SettingsState, c Copy, openURL 
 				config.ProfileOfflineTutor,
 			} {
 				p := pid
-				renderCompactChip(profileLabel(lang, string(p)), activeProf == p, func() {
+				renderPresetChipStyled(profileLabel(lang, string(p)), activeProf == p, false, func() {
 					state.ApplyProfilePreset(p)
 				})
 			}
@@ -1514,7 +1514,7 @@ func decisionActiveModelSummary(st *SettingsState) string {
 // Detail Pane 1: Primary Model (REQUIRED)
 // ============================================================================
 func renderPrimaryDetailPane(ctx *ui.Context, state *SettingsState, lang Language, c Copy) {
-	ui.Column().Style(styleCard, s.Padding(s.Pad(10, 14)), s.Gap(6)).Children(func() {
+	ui.Column().Style(styleCard, s.Padding(s.Pad(9, 13)), s.Gap(5)).Children(func() {
 		// Header with explicit REQUIRED badge
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 			ui.Text(v050Label(lang, "rail_primary")).Style(s.FontSize(15), s.FontWeight(s.Semibold), s.TextColor(tokInkPrimary))
@@ -1538,7 +1538,7 @@ func renderPrimaryDetailPane(ctx *ui.Context, state *SettingsState, lang Languag
 			{config.ProviderCustom, c.ProviderCustomName, "DeepSeek / Claude / Local"},
 			{config.ProviderMock, c.ProviderMockName, c.ProviderOfflineNote},
 		}
-		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(6)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(5)).Children(func() {
 			for _, pr := range provs {
 				p := pr
 				sel := activeProv == p.id
@@ -1553,13 +1553,13 @@ func renderPrimaryDetailPane(ctx *ui.Context, state *SettingsState, lang Languag
 					wt = s.Semibold
 				}
 				ui.Row().Style(
-					s.Padding(s.Pad(5, 10)),
+					s.Padding(s.Pad(4, 8)),
 					s.Radius(999),
 					s.Background(bg),
 					s.BorderWidth(1),
 					s.BorderColor(bd),
 					s.Align(s.Center),
-					s.Gap(5),
+					s.Gap(4),
 					s.Cursor(s.CursorPointer),
 					s.Hover(s.BorderColor(tokAccent)),
 				).Label(p.label).AccessSelected(sel).OnClick(func() {
@@ -1567,7 +1567,7 @@ func renderPrimaryDetailPane(ctx *ui.Context, state *SettingsState, lang Languag
 					state.setConnResult("", false)
 					state.refreshAllKeyStatuses()
 				}).Children(func() {
-					ui.Text(p.label).Style(s.FontSize(12), s.FontWeight(wt), s.TextColor(fg), s.NoWrap(true))
+					ui.Text(p.label).Style(s.FontSize(11.5), s.FontWeight(wt), s.TextColor(fg), s.NoWrap(true))
 					if sel {
 						ui.Box().Style(s.Width(14), s.Height(14), s.Radius(7), s.Background(tokAccent), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Label("selected-check").AccessHidden(true).Children(func() {
 							ui.Icon(iconCheck).Style(s.Width(9), s.Height(9), s.TextColor(s.Hex("#FFFFFF")))
@@ -1625,13 +1625,13 @@ func renderPrimaryDetailPane(ctx *ui.Context, state *SettingsState, lang Languag
 				curMod := strings.TrimSpace(signalStr(state.CustomModel))
 				allPresets := CustomModelPresets(c)
 				expanded := state.ShowMoreCustomPresets != nil && state.ShowMoreCustomPresets.Get()
-				const collapsedLimit = 4
+				const collapsedLimit = 3
 				visible := allPresets
 				hiddenCount := 0
 				if !expanded && len(allPresets) > collapsedLimit {
 					visible = make([]CustomModelPreset, 0, collapsedLimit+1)
 					visible = append(visible, allPresets[:collapsedLimit]...)
-					// Always surface the currently selected preset if it lives beyond the first 4.
+					// Always surface the currently selected preset if it lives beyond the first 3.
 					for _, pr := range allPresets[collapsedLimit:] {
 						if strings.EqualFold(curURL, pr.BaseURL) && strings.EqualFold(curMod, pr.Model) {
 							visible = append(visible, pr)
@@ -1644,26 +1644,26 @@ func renderPrimaryDetailPane(ctx *ui.Context, state *SettingsState, lang Languag
 					for _, pr := range visible {
 						p := pr
 						sel := strings.EqualFold(curURL, p.BaseURL) && strings.EqualFold(curMod, p.Model)
-						renderCompactChip(p.Label, sel, func() {
+						renderPresetChipStyled(p.Label, sel, false, func() {
 							state.ApplyCustomPreset(p)
 						})
 					}
 					if state.ShowMoreCustomPresets != nil && len(allPresets) > collapsedLimit {
 						if !expanded && hiddenCount > 0 {
 							toggleLbl := fmt.Sprintf("%s (+%d)", v050Label(lang, "more_presets"), hiddenCount)
-							renderCompactChip(toggleLbl, false, func() {
+							renderPresetChipStyled(toggleLbl, false, false, func() {
 								state.ShowMoreCustomPresets.Set(true)
 							})
 						} else if expanded {
-							renderCompactChip(v050Label(lang, "less_presets"), false, func() {
+							renderPresetChipStyled(v050Label(lang, "less_presets"), false, false, func() {
 								state.ShowMoreCustomPresets.Set(false)
 							})
 						}
 					}
 				})
 			})
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Wrap(true), s.Gap(8)).Children(func() {
-				renderSegmentedControl([]struct{ Value, Label string }{
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Wrap(true), s.Gap(6)).Children(func() {
+				renderCompactSegmentedControl([]struct{ Value, Label string }{
 					{string(config.CustomProtocolOpenAI), c.ProtocolOpenAILabel},
 					{string(config.CustomProtocolOpenAIResponses), v050Label(lang, "protocol_openai_responses")},
 					{string(config.CustomProtocolAnthropic), c.ProtocolAnthropicLabel},
@@ -1997,9 +1997,9 @@ func renderPlannerDetailPane(ctx *ui.Context, state *SettingsState, lang Languag
 			})
 		})
 
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Wrap(true), s.Gap(8)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Wrap(true), s.Gap(6)).Children(func() {
 			ui.Text(c.SettingsCustomProtocol).Style(styleMutedCaption)
-			renderSegmentedControl([]struct{ Value, Label string }{
+			renderCompactSegmentedControl([]struct{ Value, Label string }{
 				{string(config.CustomProtocolOpenAI), c.ProtocolOpenAILabel},
 				{string(config.CustomProtocolOpenAIResponses), v050Label(lang, "protocol_openai_responses")},
 				{string(config.CustomProtocolAnthropic), c.ProtocolAnthropicLabel},

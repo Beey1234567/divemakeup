@@ -25,7 +25,7 @@ func TestV051Batch0CustomPrimaryFitsViewport600AndPresetExpandToggle(t *testing.
 		return 12 * time.Millisecond, nil
 	}
 
-	// Verify 40px stricter than CI's 920x640 so cross-OS CJK font metrics always have headroom!
+	// Verify 40px stricter than CI's 920x640 so cross-OS CJK font metrics always have generous headroom!
 	tt := mygoui.NewTester(func() { RenderSettings(st) }, 920, 600)
 	defer tt.Close()
 	tt.Frame()
@@ -46,7 +46,7 @@ func TestV051Batch0CustomPrimaryFitsViewport600AndPresetExpandToggle(t *testing.
 	}
 
 	// Expand hidden presets chip and verify toggle flips cleanly.
-	if err := tt.Click("更多预设 (+4)"); err != nil {
+	if err := tt.Click("更多预设 (+5)"); err != nil {
 		t.Fatalf("click expand presets chip: %v", err)
 	}
 	tt.Frame()

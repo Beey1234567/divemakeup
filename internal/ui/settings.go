@@ -1374,6 +1374,43 @@ func renderSegmentedControl(options []struct{ Value, Label string }, activeVal s
 	})
 }
 
+func renderCompactSegmentedControl(options []struct{ Value, Label string }, activeVal string, onSelect func(string)) {
+	ui.Row().Style(ccSegmentTrack).Children(func() {
+		for _, opt := range options {
+			o := opt
+			selected := o.Value == activeVal
+			itemStyle := s.Of(
+				s.Padding(s.Pad(4, 10)),
+				s.Radius(8),
+				s.Cursor(s.CursorPointer),
+				s.Align(s.Center),
+				s.Justify(s.Center),
+				motionState,
+			)
+			txtColor := tokInkSecondary
+			txtWeight := s.Medium
+			if selected {
+				itemStyle = s.Of(
+					itemStyle,
+					s.Background(tokSurface),
+					s.Shadow(shadowCard),
+				)
+				txtColor = tokInkPrimary
+				txtWeight = s.Semibold
+			} else {
+				itemStyle = s.Of(itemStyle, s.Background(s.Transparent), s.Hover(s.Background(s.LightDark(s.RGBA(255, 255, 255, 0.6), s.RGBA(255, 255, 255, 0.06)))))
+			}
+			ui.Row().Style(itemStyle).Label(o.Label).OnClick(func() {
+				if onSelect != nil {
+					onSelect(o.Value)
+				}
+			}).Children(func() {
+				ui.Text(o.Label).Style(s.FontSize(12), s.FontWeight(txtWeight), s.TextColor(txtColor), s.NoWrap(true))
+			})
+		}
+	})
+}
+
 func renderCompactChip(label string, selected bool, onClick func()) {
 	chipStyle := s.Of(
 		s.Padding(s.Pad(7, 14)),

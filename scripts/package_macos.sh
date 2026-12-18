@@ -323,13 +323,25 @@ if [[ "$IS_DARWIN" -eq 1 ]] && command -v hdiutil >/dev/null 2>&1; then
 
   DMG_NAME="DiveMakeup-${VERSION}-darwin-${ARCH}${FLAVOR_SUFFIX}${SUFFIX}.dmg"
   DMG_PATH="${OUT_ABS}/${DMG_NAME}"
-  rm -f "$DMG_PATH"
-  hdiutil create \
-    -volname "Dive Makeup" \
-    -srcfolder "$DMG_STAGE" \
-    -ov \
-    -format UDZO \
-    "$DMG_PATH"
+  DMG_OK=0
+  for attempt in 1 2 3 4 5; do
+    rm -f "$DMG_PATH"
+    if hdiutil create \
+      -volname "Dive Makeup" \
+      -srcfolder "$DMG_STAGE" \
+      -ov \
+      -format UDZO \
+      "$DMG_PATH"; then
+      DMG_OK=1
+      break
+    fi
+    echo "  -> hdiutil create attempt ${attempt} failed (transient APFS/Spotlight busy?), retrying..." >&2
+    sleep $((attempt * 3))
+  done
+  if [[ "$DMG_OK" -ne 1 ]]; then
+    echo "FAIL: hdiutil create failed after 5 attempts" >&2
+    exit 1
+  fi
 
   if [[ "$SIGNED_DEV_ID" -eq 1 ]]; then
     run_codesign --force --timestamp --sign "$SIGNING_ID" "$DMG_PATH"
