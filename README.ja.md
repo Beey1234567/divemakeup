@@ -57,7 +57,7 @@
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/en/macos-real-desktop.png" width="100%" alt="macOS 14 Sonoma 実機デスクトップ上の Dive Makeup LiveBar" />
+      <img src="./docs/screenshots/ja/macos-real-desktop.png" width="100%" alt="macOS 14 Sonoma 実機デスクトップ上の Dive Makeup LiveBar" />
       <br /><sub><strong>実機 macOS 14 Sonoma (2× Retina)</strong> — ネイティブメニューバー + クリック透過 LiveBar</sub>
     </td>
     <td width="50%" align="center">
@@ -67,31 +67,41 @@
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/en/control-center-models.png" width="100%" alt="Dive Makeup モデルとキー設定画面" />
-      <br /><sub><strong>モデル＆キー（メインモデル）</strong> — ワンクリックプロファイル + Qwen Omni / Gemini Live / OpenAI Realtime / Custom BYOK</sub>
+      <img src="./docs/screenshots/ja/control-center-models.png" width="100%" alt="Dive Makeup モデルとキー設定画面" />
+      <br /><sub><strong>2 ペインモデルスタジオ（必須メインモデル）</strong> — Qwen3.8 Omni・Gemini 4 Live・OpenAI Realtime・Doubao-Seed-Realtime-1.0・Responses API</sub>
     </td>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/en/control-center-decision.png" width="100%" alt="L1/L2/L3 ロールルーティング設定画面" />
+      <img src="./docs/screenshots/ja/control-center-decision.png" width="100%" alt="L1/L2/L3 ロールルーティング設定画面" />
       <br /><sub><strong>ロールルーティング (L1 / L2 / L3)</strong> — 判断・視覚位置特定・詳細計画・音声を個別に設定</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/en/control-center-grounding.png" width="100%" alt="OS キーチェーン連携 API キー保管庫" />
+      <img src="./docs/screenshots/ja/control-center-local-engine.png" width="100%" alt="Dive Makeup 内蔵ローカル LLM エンジン（llama-server + Qwen3-VL / Ollama）" />
+      <br /><sub><strong>内蔵ローカル LLM エンジン</strong> — マネージド <code>llama-server</code>（Thin / Bundled）＋ Ollama / LM Studio 自動検出</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/ja/onboarding-practice.png" width="100%" alt="Dive Makeup オフライン練習サンドボックス" />
+      <br /><sub><strong>3 つのオフライン練習サンドボックス</strong> — API キー不要ですぐに画面マーキングを体験</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/ja/control-center-grounding.png" width="100%" alt="OS キーチェーン連携 API キー保管庫" />
       <br /><sub><strong>API キー保管庫</strong> — OS キーチェーン統合管理 + プロバイダー別接続テスト</sub>
     </td>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/en/control-center-permissions.png" width="100%" alt="マルチディスプレイ権限管理画面" />
+      <img src="./docs/screenshots/ja/control-center-permissions.png" width="100%" alt="マルチディスプレイ権限管理画面" />
       <br /><sub><strong>画面と権限管理</strong> — ディスプレイ単位の視覚的許可で未許可画面のキャプチャを防止</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/en/isolated-approval.png" width="100%" alt="M1.5 独立プロセス承認ウィンドウ" />
+      <img src="./docs/screenshots/ja/isolated-approval.png" width="100%" alt="M1.5 独立プロセス承認ウィンドウ" />
       <br /><sub><strong>M1.5 独立承認ウィンドウ</strong> — 別プロセス起動・末尾閲覧必須 + 350ms アーム済みマウス操作のみ許可</sub>
     </td>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/en/replay-timeline.png" width="100%" alt="ネイティブ GPU リプレイタイムライン" />
+      <img src="./docs/screenshots/ja/replay-timeline.png" width="100%" alt="ネイティブ GPU リプレイタイムライン" />
       <br /><sub><strong>ネイティブ GPU リプレイタイムライン</strong> — マスク済み監査ステップのオーバーレイ同期再生</sub>
     </td>
   </tr>
@@ -103,11 +113,11 @@
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/en/onboarding-welcome.png" width="100%" alt="Dive Makeup オンボーディング画面" />
+      <img src="./docs/screenshots/ja/onboarding-welcome.png" width="100%" alt="Dive Makeup オンボーディング画面" />
       <br /><sub><strong>スムーズな初回ガイド</strong> — M1 読み取り専用チューター案内＆キー不要オフラインサンドボックス</sub>
     </td>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/en/control-center-privacy.png" width="100%" alt="プライバシーと予算ガードレール" />
+      <img src="./docs/screenshots/ja/control-center-privacy.png" width="100%" alt="プライバシーと予算ガードレール" />
       <br /><sub><strong>プライバシー＆予算ガードレール</strong> — パスワード管理アプリ自動一時停止・Private Mode・日次上限</sub>
     </td>
   </tr>

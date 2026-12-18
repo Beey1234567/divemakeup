@@ -57,7 +57,7 @@ Alle folgenden Screenshots stammen direkt von Dive Makeup nativ auf macOS 14 Son
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/en/macos-real-desktop.png" width="100%" alt="Dive Makeup LiveBar auf echtem macOS 14 Sonoma Desktop" />
+      <img src="./docs/screenshots/de/macos-real-desktop.png" width="100%" alt="Dive Makeup LiveBar auf echtem macOS 14 Sonoma Desktop" />
       <br /><sub><strong>Echtes macOS 14 Sonoma (2× Retina)</strong> — Native Menüleiste + klicksichere LiveBar</sub>
     </td>
     <td width="50%" align="center">
@@ -67,31 +67,41 @@ Alle folgenden Screenshots stammen direkt von Dive Makeup nativ auf macOS 14 Son
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/en/control-center-models.png" width="100%" alt="Dive Makeup Kontrollzentrum Hauptmodell und Profile" />
-      <br /><sub><strong>Modelle &amp; Schlüssel (Primär)</strong> — Ein-Klick-Profile + Qwen Omni, Gemini Live, OpenAI Realtime &amp; Custom BYOK</sub>
+      <img src="./docs/screenshots/de/control-center-models.png" width="100%" alt="Dive Makeup Kontrollzentrum Hauptmodell und Profile" />
+      <br /><sub><strong>Master-Detail-Modellstudio (Pflicht-Hauptmodell)</strong> — Qwen3.8 Omni, Gemini 4 Live, OpenAI Realtime, Doubao-Seed-Realtime-1.0 &amp; Responses API</sub>
     </td>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/en/control-center-decision.png" width="100%" alt="Rollen-Routing für L1, L2 und L3" />
+      <img src="./docs/screenshots/de/control-center-decision.png" width="100%" alt="Rollen-Routing für L1, L2 und L3" />
       <br /><sub><strong>Rollen-Routing (L1 / L2 / L3)</strong> — Unabhängige Zuordnung für Entscheidung, visuelles Grounding, Planer &amp; Sprache</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/en/control-center-grounding.png" width="100%" alt="API-Schlüsseltresor im OS-Schlüsselbund" />
+      <img src="./docs/screenshots/de/control-center-local-engine.png" width="100%" alt="Dive Makeup Integrierte lokale LLM-Engine (llama-server + Qwen3-VL / Ollama)" />
+      <br /><sub><strong>Integrierte lokale LLM-Engine</strong> — Verwalteter <code>llama-server</code> (Thin &amp; Bundled) + Ollama / LM Studio Auto-Erkennung</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/de/onboarding-practice.png" width="100%" alt="Dive Makeup Offline-Sandboxes" />
+      <br /><sub><strong>3 integrierte Offline-Sandboxes</strong> — Sofort ohne API-Schlüssel live üben und verifizieren</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/de/control-center-grounding.png" width="100%" alt="API-Schlüsseltresor im OS-Schlüsselbund" />
       <br /><sub><strong>API-Schlüsseltresor</strong> — Einheitliche OS-Keychain-Speicherung mit Verbindungstests pro Anbieter</sub>
     </td>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/en/control-center-permissions.png" width="100%" alt="Bildschirm- und Berechtigungskarten" />
+      <img src="./docs/screenshots/de/control-center-permissions.png" width="100%" alt="Bildschirm- und Berechtigungskarten" />
       <br /><sub><strong>Bildschirm &amp; Berechtigungen</strong> — Explizite Freigabe pro Display über visuelle Karten</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/en/isolated-approval.png" width="100%" alt="M1.5 Isoliertes Freigabefenster" />
+      <img src="./docs/screenshots/de/isolated-approval.png" width="100%" alt="M1.5 Isoliertes Freigabefenster" />
       <br /><sub><strong>M1.5 Isoliertes Freigabefenster</strong> — Separater OS-Prozess, Lesen bis zum Ende + 350ms scharfgeschalteter Mausklick</sub>
     </td>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/en/replay-timeline.png" width="100%" alt="Native GPU Replay-Zeitleiste" />
+      <img src="./docs/screenshots/de/replay-timeline.png" width="100%" alt="Native GPU Replay-Zeitleiste" />
       <br /><sub><strong>Native GPU Replay-Zeitleiste</strong> — Bereinigte Schritt-für-Schritt-Wiedergabe mit Overlay-Projektion</sub>
     </td>
   </tr>
@@ -103,11 +113,11 @@ Alle folgenden Screenshots stammen direkt von Dive Makeup nativ auf macOS 14 Son
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/en/onboarding-welcome.png" width="100%" alt="Dive Makeup Onboarding-Assistent" />
+      <img src="./docs/screenshots/de/onboarding-welcome.png" width="100%" alt="Dive Makeup Onboarding-Assistent" />
       <br /><sub><strong>Reibungsloses Onboarding</strong> — M1 Read-Only-Einführung &amp; sofortiger Offline-Übungssandbox-Start</sub>
     </td>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/en/control-center-privacy.png" width="100%" alt="Datenschutz- und Budget-Leitplanken" />
+      <img src="./docs/screenshots/de/control-center-privacy.png" width="100%" alt="Datenschutz- und Budget-Leitplanken" />
       <br /><sub><strong>Datenschutz &amp; Budget</strong> — Auto-Pause bei Passwort-Managern, Private Mode &amp; Tageslimits</sub>
     </td>
   </tr>

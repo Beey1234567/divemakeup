@@ -57,7 +57,7 @@
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/en/macos-real-desktop.png" width="100%" alt="실제 macOS 14 Sonoma 데스크톱의 Dive Makeup LiveBar" />
+      <img src="./docs/screenshots/ko/macos-real-desktop.png" width="100%" alt="실제 macOS 14 Sonoma 데스크톱의 Dive Makeup LiveBar" />
       <br /><sub><strong>실제 macOS 14 Sonoma (2× Retina)</strong> — 네이티브 메뉴 막대 + 플로팅 클릭 안전 LiveBar</sub>
     </td>
     <td width="50%" align="center">
@@ -67,31 +67,41 @@
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/en/control-center-models.png" width="100%" alt="Dive Makeup 모델 및 키 제어 센터" />
-      <br /><sub><strong>모델 및 키 (기본 모델)</strong> — 원클릭 프로필 + Qwen Omni, Gemini Live, OpenAI Realtime 및 Custom BYOK</sub>
+      <img src="./docs/screenshots/ko/control-center-models.png" width="100%" alt="Dive Makeup 모델 및 키 제어 센터" />
+      <br /><sub><strong>2단 마스터 모델 스튜디오 (필수 기본 모델)</strong> — Qwen3.8 Omni · Gemini 4 Live · OpenAI Realtime · Doubao-Seed-Realtime-1.0 · Responses API</sub>
     </td>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/en/control-center-decision.png" width="100%" alt="L1/L2/L3 역할 라우팅 화면" />
+      <img src="./docs/screenshots/ko/control-center-decision.png" width="100%" alt="L1/L2/L3 역할 라우팅 화면" />
       <br /><sub><strong>역할 라우팅 (L1 / L2 / L3)</strong> — 의사결정·시각 그라운딩·심층 계획·음성을 독립적으로 라우팅</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/en/control-center-grounding.png" width="100%" alt="OS 키체인 연동 API 키 보관함" />
+      <img src="./docs/screenshots/ko/control-center-local-engine.png" width="100%" alt="Dive Makeup 내장 로컬 LLM 엔진 (llama-server + Qwen3-VL / Ollama)" />
+      <br /><sub><strong>내장 로컬 LLM 엔진</strong> — 관리형 <code>llama-server</code> (Thin / Bundled) + Ollama / LM Studio 자동 감지</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/ko/onboarding-practice.png" width="100%" alt="Dive Makeup 오프라인 연습 샌드박스" />
+      <br /><sub><strong>내장 오프라인 연습 샌드박스 3종</strong> — API 키 없이 즉시 화면 원형 가이드 체험</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/ko/control-center-grounding.png" width="100%" alt="OS 키체인 연동 API 키 보관함" />
       <br /><sub><strong>API 키 보관함</strong> — OS 키체인 통합 자격 증명 저장소 + 공급자별 연결 테스트</sub>
     </td>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/en/control-center-permissions.png" width="100%" alt="멀티 디스플레이 권한 설정 화면" />
+      <img src="./docs/screenshots/ko/control-center-permissions.png" width="100%" alt="멀티 디스플레이 권한 설정 화면" />
       <br /><sub><strong>화면 및 권한</strong> — 디스플레이별 시각적 카드로 명시적 권한 부여</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/en/isolated-approval.png" width="100%" alt="M1.5 격리 승인 창" />
+      <img src="./docs/screenshots/ko/isolated-approval.png" width="100%" alt="M1.5 격리 승인 창" />
       <br /><sub><strong>M1.5 격리 승인 창</strong> — 별도 OS 프로세스, 끝까지 읽기 + 350ms 무장 후 새 마우스 클릭 필수</sub>
     </td>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/en/replay-timeline.png" width="100%" alt="네이티브 GPU 리플레이 타임라인" />
+      <img src="./docs/screenshots/ko/replay-timeline.png" width="100%" alt="네이티브 GPU 리플레이 타임라인" />
       <br /><sub><strong>네이티브 GPU 리플레이 타임라인</strong> — 민감정보 제거된 감사 단계별 오버레이 동기 재생</sub>
     </td>
   </tr>
@@ -103,11 +113,11 @@
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/en/onboarding-welcome.png" width="100%" alt="Dive Makeup 온보딩 시작 마법사" />
+      <img src="./docs/screenshots/ko/onboarding-welcome.png" width="100%" alt="Dive Makeup 온보딩 시작 마법사" />
       <br /><sub><strong>간편한 초기 안내</strong> — M1 읽기 전용 튜터 소개 및 오프라인 연습 샌드박스 바로 시작</sub>
     </td>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/en/control-center-privacy.png" width="100%" alt="개인정보 보호 및 예산 가드레일" />
+      <img src="./docs/screenshots/ko/control-center-privacy.png" width="100%" alt="개인정보 보호 및 예산 가드레일" />
       <br /><sub><strong>개인정보 및 예산 가드레일</strong> — 비밀번호 관리자 자동 일시정지, Private Mode 및 일일 지출 한도</sub>
     </td>
   </tr>

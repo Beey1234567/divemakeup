@@ -52,7 +52,7 @@ If you like the live screen-annotation and voice-guided desktop workflow pioneer
 
 ## Product Screenshots
 
-Every screenshot below is captured directly from Dive Makeup `v0.4.2` running natively on macOS 14 Sonoma (2× Retina CoreText SF Pro) and Windows 11 24H2 (Direct3D 11).
+Every screenshot below is captured directly from Dive Makeup `v0.5.1` running natively on macOS 14 Sonoma (2× Retina CoreText SF Pro) and Windows 11 24H2 (Direct3D 11).
 
 <table>
   <tr>
@@ -68,11 +68,21 @@ Every screenshot below is captured directly from Dive Makeup `v0.4.2` running na
   <tr>
     <td width="50%" align="center">
       <img src="./docs/screenshots/en/control-center-models.png" width="100%" alt="Dive Makeup Control Center Primary Model and Scene Profiles" />
-      <br /><sub><strong>Models &amp; Keys (Primary)</strong> — One-click profiles + Qwen3.8 Omni, Gemini 4 Live, OpenAI Realtime &amp; Custom BYOK</sub>
+      <br /><sub><strong>Master-Detail Model Studio (Required Primary)</strong> — Qwen3.8 Omni, Gemini 4 Live, OpenAI Realtime, Doubao-Seed-Realtime-1.0 &amp; Custom / Responses API</sub>
     </td>
     <td width="50%" align="center">
       <img src="./docs/screenshots/en/control-center-decision.png" width="100%" alt="Dive Makeup Control Center Role Routing for L1 Decision, L2 Grounding, and L3 Planner" />
       <br /><sub><strong>Role Routing (L1 / L2 / L3)</strong> — Independent routing for Decision, Visual Grounding, Deep Planner &amp; Voice</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/en/control-center-local-engine.png" width="100%" alt="Dive Makeup Built-in Local LLM Engine (llama-server + Qwen3-VL / Ollama)" />
+      <br /><sub><strong>Built-in Local LLM Engine</strong> — Managed <code>llama-server</code> (Thin &amp; Bundled) + auto-detected Ollama / LM Studio</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/en/onboarding-practice.png" width="100%" alt="Dive Makeup Offline Sandbox Practice" />
+      <br /><sub><strong>3 Built-in Offline Sandboxes</strong> — Try live circling &amp; verification immediately with zero API key</sub>
     </td>
   </tr>
   <tr>
@@ -131,7 +141,7 @@ Every screenshot below is captured directly from Dive Makeup `v0.4.2` running na
 <details>
 <summary><strong>v0.4.1 – v0.4.2 Highlights (Glacier Silk UI, Safety S01–S32 &amp; Code Signing)</strong></summary>
 
-`v0.4.2` refined the desktop experience on **MyGo `v1.0.0-beta.14`** with a redesigned **Primary / Role Routing / API Keys Vault** configuration workflow, Glacier Silk 2× Retina UI polish, and hardened safety &amp; signing guarantees (adversarial matrix **S01–S32**):
+`v0.5.1` refined the desktop experience on **MyGo `v1.0.0-beta.14`** with a redesigned **Primary / Role Routing / API Keys Vault** configuration workflow, Glacier Silk 2× Retina UI polish, and hardened safety &amp; signing guarantees (adversarial matrix **S01–S32**):
 
 | Pillar | Capabilities Delivered in v0.4.1 – v0.4.2 |
 | :--- | :--- |

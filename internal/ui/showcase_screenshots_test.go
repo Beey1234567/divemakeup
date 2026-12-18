@@ -206,6 +206,15 @@ func TestExportAllLangsShowcaseScreenshots(t *testing.T) {
 		cfg.UI.Theme = string(ThemeLight)
 
 		st := NewSettingsState(langSig, cfg, true, displays)
+		st.OnCheckKey = func(sk config.SecretKey) (bool, error) {
+			switch sk {
+			case config.SecretKeyQwenAPIKey, config.SecretKeyGeminiAPIKey, config.SecretKeyDeepSeekAPIKey, config.SecretKeyDoubaoAPIKey:
+				return true, nil
+			default:
+				return false, nil
+			}
+		}
+		st.refreshAllKeyStatuses()
 		st.ScreenPermStatus.Set("granted")
 		st.MicPermStatus.Set("granted")
 		st.ShowRestartButton.Set(false)
@@ -225,8 +234,14 @@ func TestExportAllLangsShowcaseScreenshots(t *testing.T) {
 		st.ModelsSub.Set(ModelsSubDecision)
 		exportShowcasePNG(t, filepath.Join(outDir, "control-center-decision.png"), rasterizeFrame(t, ttSettings, 920, 640))
 
+		st.ModelsSub.Set(ModelsSubLocalEngine)
+		exportShowcasePNG(t, filepath.Join(outDir, "control-center-local-engine.png"), rasterizeFrame(t, ttSettings, 920, 640))
+
 		st.ModelsSub.Set(ModelsSubKeys)
 		exportShowcasePNG(t, filepath.Join(outDir, "control-center-grounding.png"), rasterizeFrame(t, ttSettings, 920, 640))
+
+		st.ActiveTab.Set(TabGeneral)
+		exportShowcasePNG(t, filepath.Join(outDir, "control-center-general.png"), rasterizeFrame(t, ttSettings, 920, 640))
 
 		st.ActiveTab.Set(TabScreenPerms)
 		exportShowcasePNG(t, filepath.Join(outDir, "control-center-permissions.png"), rasterizeFrame(t, ttSettings, 920, 640))
@@ -237,7 +252,7 @@ func TestExportAllLangsShowcaseScreenshots(t *testing.T) {
 		st.ActiveTab.Set(TabPracticeReplay)
 		exportShowcasePNG(t, filepath.Join(outDir, "control-center-practice.png"), rasterizeFrame(t, ttSettings, 920, 640))
 
-		// Onboarding Welcome
+		// Onboarding Welcome & Practice
 		initOnb := control.DefaultOnboardingState()
 		perms := control.PermissionSnapshot{ScreenRecording: "granted", Microphone: "granted"}
 		onb := NewOnboardingUIState(langSig, initOnb, perms)
@@ -246,9 +261,13 @@ func TestExportAllLangsShowcaseScreenshots(t *testing.T) {
 		ttOnb := newVisualTester(t, func() { RenderOnboarding(onb) }, 680, 600)
 		exportShowcasePNG(t, filepath.Join(outDir, "onboarding-welcome.png"), rasterizeFrame(t, ttOnb, 680, 600))
 
+		onb.Step.Set(control.OnboardingStepPractice)
+		onb.SetCompletedSandboxes([]string{"flyer_annotate", "guide_finder"})
+		exportShowcasePNG(t, filepath.Join(outDir, "onboarding-practice.png"), rasterizeFrame(t, ttOnb, 680, 600))
+
 		// Replay Timeline
 		repStore := NewReplayStore()
-		repStore.Load("task-v042-1", item.repTitle, []ReplayStep{
+		repStore.Load("task-v051-1", item.repTitle, []ReplayStep{
 			{
 				Seq: 1, ActionID: "a1", ActionKind: "annotate", Summary: item.repSum,
 				Outcome: "verified", Verified: true, LatencyMS: 16.2,
@@ -263,7 +282,7 @@ func TestExportAllLangsShowcaseScreenshots(t *testing.T) {
 		})
 		repState := NewReplayUIState(langSig, repStore)
 		repState.Theme.Set(ThemeLight)
-		repState.TaskHeader.Set(item.repTitle + " (v0.4.2)")
+		repState.TaskHeader.Set(item.repTitle + " (v0.5.1)")
 		repState.ExclusionVerifier = func() bool { return true }
 		repState.OnSuspendSharing = func(string) bool { return true }
 		repState.RefreshFromStore()

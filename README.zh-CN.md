@@ -52,7 +52,7 @@
 
 ## 产品真实截图
 
-以下截图全部采集自 Dive Makeup `v0.4.2` 在真实 macOS 14 Sonoma（2× Retina CoreText 苹方 / SF Pro 原生字体）与 Windows 11 24H2（Direct3D 11）上的实际运行画面：
+以下截图全部采集自 Dive Makeup `v0.5.1` 在真实 macOS 14 Sonoma（2× Retina CoreText 苹方 / SF Pro 原生字体）与 Windows 11 24H2（Direct3D 11）上的实际运行画面：
 
 <table>
   <tr>
@@ -68,11 +68,21 @@
   <tr>
     <td width="50%" align="center">
       <img src="./docs/screenshots/zh/control-center-models.png" width="100%" alt="Dive Makeup 控制中心主模型与一键场景画像" />
-      <br /><sub><strong>模型与密钥（主模型）</strong> — 4 套一键场景画像 + 通义千问、Gemini Live、OpenAI Realtime 与自定义模型</sub>
+      <br /><sub><strong>双栏大师模型工作室（必填主模型）</strong> — 通义千问、Gemini Live、OpenAI Realtime、豆包实时语音与自定义 / Responses API</sub>
     </td>
     <td width="50%" align="center">
       <img src="./docs/screenshots/zh/control-center-decision.png" width="100%" alt="Dive Makeup 进阶分工与 L1 决策、L2 定位、L3 规划路由配置" />
       <br /><sub><strong>进阶分工（L1 / L2 / L3）</strong> — 独立配置 L1 决策路由、L2 视觉定位、L3 深度规划与语音链路</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/zh/control-center-local-engine.png" width="100%" alt="Dive Makeup 内置本地推理引擎（受控 llama-server + Qwen3-VL / Ollama）" />
+      <br /><sub><strong>内置本地推理引擎</strong> — 受控 <code>llama-server</code>（Thin 按需 / Bundled 预置）+ 自动发现本机 Ollama / LM Studio</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/zh/onboarding-practice.png" width="100%" alt="Dive Makeup 3 套内置离线沙盒" />
+      <br /><sub><strong>3 套内置离线沙盒</strong> — 零 API 密钥开箱体验实时画圈引导与结果核验</sub>
     </td>
   </tr>
   <tr>
@@ -131,7 +141,7 @@
 <details>
 <summary><strong>v0.4.1 – v0.4.2 里程碑回顾（Glacier Silk 视觉、S01–S32 安全与签名）</strong></summary>
 
-`v0.4.2` 基于 **MyGo `v1.0.0-beta.14`** 全面重构了模型配置体验，新增 Glacier Silk 质感视觉打磨与 Apple Developer ID 签名公证正式版，并将对抗安全矩阵强化至 **S01–S32**：
+`v0.5.1` 基于 **MyGo `v1.0.0-beta.14`** 全面重构了模型配置体验，新增 Glacier Silk 质感视觉打磨与 Apple Developer ID 签名公证正式版，并将对抗安全矩阵强化至 **S01–S32**：
 
 | 能力支柱 | v0.4.1 – v0.4.2 已落地能力 |
 | :--- | :--- |

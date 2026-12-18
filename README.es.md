@@ -57,7 +57,7 @@ Todas las capturas siguientes fueron tomadas directamente de Dive Makeup ejecut�
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/en/macos-real-desktop.png" width="100%" alt="LiveBar flotante de Dive Makeup en escritorio real de macOS 14 Sonoma" />
+      <img src="./docs/screenshots/es/macos-real-desktop.png" width="100%" alt="LiveBar flotante de Dive Makeup en escritorio real de macOS 14 Sonoma" />
       <br /><sub><strong>macOS 14 Sonoma real (2× Retina)</strong> — Barra de menús nativa + LiveBar flotante segura al clic</sub>
     </td>
     <td width="50%" align="center">
@@ -67,31 +67,41 @@ Todas las capturas siguientes fueron tomadas directamente de Dive Makeup ejecut�
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/en/control-center-models.png" width="100%" alt="Centro de control de modelos y perfiles" />
-      <br /><sub><strong>Modelos y claves (Principal)</strong> — Perfiles en un clic + Qwen Omni, Gemini Live, OpenAI Realtime y Custom BYOK</sub>
+      <img src="./docs/screenshots/es/control-center-models.png" width="100%" alt="Centro de control de modelos y perfiles" />
+      <br /><sub><strong>Estudio de Modelos Master-Detail (Modelo principal)</strong> — Qwen3.8 Omni, Gemini 4 Live, OpenAI Realtime, Doubao-Seed-Realtime-1.0 y Responses API</sub>
     </td>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/en/control-center-decision.png" width="100%" alt="Enrutamiento de roles L1, L2 y L3" />
+      <img src="./docs/screenshots/es/control-center-decision.png" width="100%" alt="Enrutamiento de roles L1, L2 y L3" />
       <br /><sub><strong>Enrutamiento por roles (L1 / L2 / L3)</strong> — Configuración independiente para Decisión, Grounding visual, Planificador y Voz</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/en/control-center-grounding.png" width="100%" alt="Bóveda de claves API en el llavero del sistema" />
+      <img src="./docs/screenshots/es/control-center-local-engine.png" width="100%" alt="Motor LLM local integrado en Dive Makeup (llama-server + Qwen3-VL / Ollama)" />
+      <br /><sub><strong>Motor LLM local integrado</strong> — <code>llama-server</code> gestionado (Thin y Bundled) + detección automática de Ollama / LM Studio</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/es/onboarding-practice.png" width="100%" alt="Sandboxes offline integrados en Dive Makeup" />
+      <br /><sub><strong>3 sandboxes offline integrados</strong> — Prueba las anotaciones en pantalla al instante sin clave API</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/es/control-center-grounding.png" width="100%" alt="Bóveda de claves API en el llavero del sistema" />
       <br /><sub><strong>Bóveda de claves API</strong> — Almacenamiento unificado en el llavero del SO con pruebas de conexión</sub>
     </td>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/en/control-center-permissions.png" width="100%" alt="Tarjetas de permisos por pantalla" />
+      <img src="./docs/screenshots/es/control-center-permissions.png" width="100%" alt="Tarjetas de permisos por pantalla" />
       <br /><sub><strong>Pantalla y permisos</strong> — Autorización explícita por monitor mediante tarjetas visuales</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/en/isolated-approval.png" width="100%" alt="Ventana de aprobación aislada M1.5" />
+      <img src="./docs/screenshots/es/isolated-approval.png" width="100%" alt="Ventana de aprobación aislada M1.5" />
       <br /><sub><strong>Ventana de aprobación aislada M1.5</strong> — Proceso independiente, lectura completa + clic de ratón armado 350ms</sub>
     </td>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/en/replay-timeline.png" width="100%" alt="Línea de tiempo de reproducción GPU nativa" />
+      <img src="./docs/screenshots/es/replay-timeline.png" width="100%" alt="Línea de tiempo de reproducción GPU nativa" />
       <br /><sub><strong>Reproducción GPU nativa</strong> — Auditoría paso a paso saneada con proyección de anotaciones</sub>
     </td>
   </tr>
@@ -103,11 +113,11 @@ Todas las capturas siguientes fueron tomadas directamente de Dive Makeup ejecut�
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/en/onboarding-welcome.png" width="100%" alt="Asistente de bienvenida de Dive Makeup" />
+      <img src="./docs/screenshots/es/onboarding-welcome.png" width="100%" alt="Asistente de bienvenida de Dive Makeup" />
       <br /><sub><strong>Onboarding sin fricción</strong> — Introducción M1 de solo lectura y sandboxes offline sin clave API</sub>
     </td>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/en/control-center-privacy.png" width="100%" alt="Controles de privacidad y presupuesto" />
+      <img src="./docs/screenshots/es/control-center-privacy.png" width="100%" alt="Controles de privacidad y presupuesto" />
       <br /><sub><strong>Privacidad y presupuesto</strong> — Pausa automática en gestores de contraseñas, Private Mode y topes diarios</sub>
     </td>
   </tr>

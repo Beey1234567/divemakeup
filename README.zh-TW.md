@@ -57,7 +57,7 @@
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/zh/macos-real-desktop.png" width="100%" alt="Dive Makeup 懸浮控制列運行在真實 macOS 14 Sonoma 桌面" />
+      <img src="./docs/screenshots/zh-tw/macos-real-desktop.png" width="100%" alt="Dive Makeup 懸浮控制列運行在真實 macOS 14 Sonoma 桌面" />
       <br /><sub><strong>macOS 14 Sonoma 實機桌面（2× Retina）</strong> — 原生選單列 + 透明懸浮 LiveBar 控制列</sub>
     </td>
     <td width="50%" align="center">
@@ -67,31 +67,41 @@
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/zh/control-center-models.png" width="100%" alt="Dive Makeup 控制中心主模型與一鍵場景畫像" />
-      <br /><sub><strong>模型與金鑰（主模型）</strong> — 4 套一鍵場景畫像 + 通義千問、Gemini Live、OpenAI Realtime 與自訂模型</sub>
+      <img src="./docs/screenshots/zh-tw/control-center-models.png" width="100%" alt="Dive Makeup 控制中心主模型與一鍵場景畫像" />
+      <br /><sub><strong>雙欄大師模型工作室（必填主模型）</strong> — 通義千問、Gemini Live、OpenAI Realtime、豆包即時語音與自訂 / Responses API</sub>
     </td>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/zh/control-center-decision.png" width="100%" alt="Dive Makeup 進階分工與 L1 決策、L2 定位、L3 規劃路由設定" />
+      <img src="./docs/screenshots/zh-tw/control-center-decision.png" width="100%" alt="Dive Makeup 進階分工與 L1 決策、L2 定位、L3 規劃路由設定" />
       <br /><sub><strong>進階分工（L1 / L2 / L3）</strong> — 獨立配置 L1 決策路由、L2 視覺定位、L3 深度規劃與語音鏈路</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/zh/control-center-grounding.png" width="100%" alt="Dive Makeup 服務商金鑰保險庫" />
+      <img src="./docs/screenshots/zh-tw/control-center-local-engine.png" width="100%" alt="Dive Makeup 內嵌本地推理引擎（受控 llama-server + Qwen3-VL / Ollama）" />
+      <br /><sub><strong>內嵌本地推理引擎</strong> — 受控 <code>llama-server</code>（Thin / Bundled 雙包）+ 自動偵測本機 Ollama / LM Studio</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/zh-tw/onboarding-practice.png" width="100%" alt="Dive Makeup 3 套內建離線沙盒" />
+      <br /><sub><strong>3 套內建離線沙盒</strong> — 零 API 金鑰開箱體驗即時畫圈指引與結果核驗</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/zh-tw/control-center-grounding.png" width="100%" alt="Dive Makeup 服務商金鑰保險庫" />
       <br /><sub><strong>服務商金鑰保險庫</strong> — 全部 API Key 統一存放於系統憑證庫，支援逐項連通性測試</sub>
     </td>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/zh/control-center-permissions.png" width="100%" alt="Dive Makeup 螢幕與權限視覺化多顯示器卡片" />
+      <img src="./docs/screenshots/zh-tw/control-center-permissions.png" width="100%" alt="Dive Makeup 螢幕與權限視覺化多顯示器卡片" />
       <br /><sub><strong>螢幕與權限中心</strong> — 視覺化多顯示器逐屏授權，絕不越權擷取未授權螢幕</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/zh/isolated-approval.png" width="100%" alt="Dive Makeup M1.5 獨立隔離審批視窗" />
+      <img src="./docs/screenshots/zh-tw/isolated-approval.png" width="100%" alt="Dive Makeup M1.5 獨立隔離審批視窗" />
       <br /><sub><strong>M1.5 獨立隔離審批視窗</strong> — 獨立程序運行，強制讀到底部 + 350ms 武裝全新滑鼠點擊確認</sub>
     </td>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/zh/replay-timeline.png" width="100%" alt="Dive Makeup 原生 GPU 回放時間軸" />
+      <img src="./docs/screenshots/zh-tw/replay-timeline.png" width="100%" alt="Dive Makeup 原生 GPU 回放時間軸" />
       <br /><sub><strong>原生 GPU 回放時間軸</strong> — 脫敏步驟逐幀回放與標註層同步投影</sub>
     </td>
   </tr>
@@ -103,11 +113,11 @@
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/zh/onboarding-welcome.png" width="100%" alt="Dive Makeup 首次歡迎引導頁" />
+      <img src="./docs/screenshots/zh-tw/onboarding-welcome.png" width="100%" alt="Dive Makeup 首次歡迎引導頁" />
       <br /><sub><strong>零門檻首次引導</strong> — 預設 M1 唯讀教學說明與零金鑰離線練習沙盒入口</sub>
     </td>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/zh/control-center-privacy.png" width="100%" alt="Dive Makeup 隱私與預算護欄設定" />
+      <img src="./docs/screenshots/zh-tw/control-center-privacy.png" width="100%" alt="Dive Makeup 隱私與預算護欄設定" />
       <br /><sub><strong>隱私與預算防線</strong> — 密碼管理器自動暫停擷取、單應用 Private Mode 與每日費用上限</sub>
     </td>
   </tr>
