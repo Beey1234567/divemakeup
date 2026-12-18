@@ -69,7 +69,7 @@ func (c Config) validateV030Extensions() error {
 		return fmt.Errorf("%w: unsupported grounding.mode %q", ErrInvalidConfig, c.Grounding.Mode)
 	}
 	switch c.Grounding.Protocol {
-	case "", CustomProtocolOpenAI, CustomProtocolAnthropic:
+	case "", CustomProtocolOpenAI, CustomProtocolOpenAIResponses, CustomProtocolAnthropic:
 	default:
 		return fmt.Errorf("%w: unsupported grounding.protocol %q", ErrInvalidConfig, c.Grounding.Protocol)
 	}
@@ -148,7 +148,7 @@ func (c Config) validateV030Extensions() error {
 
 	// Fallback validation.
 	switch c.Fallback.FallbackProvider {
-	case "", ProviderMock, ProviderQwen, ProviderGemini, ProviderOpenAI, ProviderCustom:
+	case "", ProviderMock, ProviderQwen, ProviderGemini, ProviderOpenAI, ProviderDoubao, ProviderCustom:
 	default:
 		return fmt.Errorf("%w: unsupported fallback.fallback_provider %q", ErrInvalidConfig, c.Fallback.FallbackProvider)
 	}

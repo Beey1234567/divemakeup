@@ -66,10 +66,11 @@ func createShortRuntimeDir() (string, error) {
 		if err != nil {
 			return "", false
 		}
+		dir = NormalizeWindowsVerbatimPathForLegacyConsumer(dir)
 		if ipc.ValidateSocketPath(filepath.Join(dir, "b.sock")) == nil {
 			return dir, true
 		}
-		shortDir := windowsShortPath(dir)
+		shortDir := NormalizeWindowsVerbatimPathForLegacyConsumer(windowsShortPath(dir))
 		if shortDir != dir && ipc.ValidateSocketPath(filepath.Join(shortDir, "b.sock")) == nil {
 			return shortDir, true
 		}

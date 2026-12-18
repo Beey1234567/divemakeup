@@ -439,6 +439,31 @@ func (b *windowsBackend) ActiveWindow(ctx context.Context, excludePIDs []int) (d
 	return win, modal, nil
 }
 
+// LookupWindow resolves a specific Windows top-level HWND by WindowID using strictly read-only Win32 metadata APIs.
+func (b *windowsBackend) LookupWindow(ctx context.Context, windowID string, excludePIDs []int) (domain.WindowIdentity, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.WindowIdentity{}, err
+	}
+	ensurePerMonitorDPIAwareness()
+	s := strings.TrimSpace(windowID)
+	if strings.HasPrefix(strings.ToLower(s), "hwnd:") {
+		s = strings.TrimSpace(s[5:])
+	}
+	v, err := strconv.ParseUint(s, 0, 64)
+	if err != nil || v == 0 {
+		return domain.WindowIdentity{}, fmt.Errorf("observe: invalid windows hwnd %q", windowID)
+	}
+	hwnd := uintptr(v)
+	if slices.Contains(excludePIDs, windowPID(hwnd)) {
+		return domain.WindowIdentity{}, fmt.Errorf("observe: window %q belongs to excluded process", windowID)
+	}
+	win, ok := inspectWindow(hwnd)
+	if !ok || win.PID <= 0 {
+		return domain.WindowIdentity{}, fmt.Errorf("observe: windows hwnd %q not found", windowID)
+	}
+	return win, nil
+}
+
 // CaptureDisplays captures authorized displays via DXGI Desktop Duplication first, falling back to
 // GDI BitBlt when DXGI is unavailable. It inspects GetWindowDisplayAffinity on own windows and
 // enumerates visible background sensitive windows so both unexcluded own windows and background

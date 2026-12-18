@@ -241,6 +241,18 @@ func runClassicTask(
 		}
 		defer ap.Close()
 		planner = ap
+	case config.CustomProtocolOpenAIResponses:
+		rp, pErr := classic.NewOpenAIResponsesPlanner(classic.OpenAICompatConfig{
+			Endpoint:    resolved.Endpoint,
+			Model:       resolved.Model,
+			APIKeyBytes: resolved.APIKey,
+		})
+		if pErr != nil {
+			logger.Error("init OpenAI Responses classic planner failed", "err", pErr)
+			return 1
+		}
+		defer rp.Close()
+		planner = rp
 	default:
 		op, pErr := classic.NewOpenAICompatPlanner(classic.OpenAICompatConfig{
 			Endpoint:    resolved.Endpoint,

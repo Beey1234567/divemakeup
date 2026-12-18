@@ -132,19 +132,19 @@ func TestVoiceToggleMaxSecsTypingPreservesFocus(t *testing.T) {
 		t.Fatalf("expected ToggleMaxSecs=\"15\", got %q", got)
 	}
 
-	// M2.5 Hands-Free switch MUST be visibly disabled and never toggle on click.
+	// v0.5.1 Hands-Free switch is wired to MicArbiter + SleepWake + EchoGate and toggles cleanly.
 	hf, ok := tt.AccessByRole(mygoui.RoleSwitch, c.SettingsHandsFree)
 	if !ok {
 		t.Fatalf("expected Hands-Free switch %q in Voice tab", c.SettingsHandsFree)
 	}
-	if !hf.Disabled || hf.Checked {
-		t.Fatalf("M2.5 Hands-Free switch must be disabled and unchecked, got disabled=%v checked=%v", hf.Disabled, hf.Checked)
+	if hf.Disabled || hf.Checked {
+		t.Fatalf("v0.5.1 Hands-Free switch must be enabled and default unchecked, got disabled=%v checked=%v", hf.Disabled, hf.Checked)
 	}
 	tt.ClickAt(mygoui.Point{X: hf.Bounds.X + hf.Bounds.W/2, Y: hf.Bounds.Y + hf.Bounds.H/2})
 	tt.Frame()
 	hfAfter, _ := tt.AccessByRole(mygoui.RoleSwitch, c.SettingsHandsFree)
-	if hfAfter.Checked {
-		t.Fatal("clicking disabled M2.5 Hands-Free switch must NEVER check it")
+	if !hfAfter.Checked {
+		t.Fatal("clicking v0.5.1 Hands-Free switch should check it cleanly")
 	}
 }
 

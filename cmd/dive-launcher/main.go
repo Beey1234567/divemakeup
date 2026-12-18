@@ -12,6 +12,8 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/web-casa/divemakeup/internal/config"
+	"github.com/web-casa/divemakeup/internal/engine/tutor"
 	"github.com/web-casa/divemakeup/internal/launcher"
 )
 
@@ -53,6 +55,8 @@ func run() int {
 	benchFlag := fs.Bool("bench", false, "Run deterministic local latency and precision benchmark and exit")
 	checkUpdateFlag := fs.Bool("check-update", false, "Opt-in read-only GitHub Release check (<=3s, zero telemetry, no auto-download)")
 	evalFlag := fs.Bool("eval", false, "Run deterministic offline evaluation suite via sibling dive binary and exit")
+	replayTurnsFlag := fs.String("replay-turns", "", "Run offline zero-network turn-decision replay against a JSONL log/fixture file and exit")
+	replayStyleFlag := fs.String("replay-style", "", "Optional turn_style override for --replay-turns (tutor_patient or concise_fast)")
 	versionFlag := fs.Bool("version", false, "Print Dive Makeup version and exit")
 	reapPGIDFlag := fs.Int("internal-reap-pgid", 0, "Internal parent-death guardian for managed local inference child")
 	if err := fs.Parse(filterLaunchArgs(os.Args[1:])); err != nil {
@@ -80,6 +84,28 @@ func run() int {
 		} else {
 			fmt.Printf("Dive Makeup %s bench: samples=%d dsl_p50=%.3fms dsl_p95=%.3fms canvas_err=%.3fpx stall=%.2f%%\n",
 				rep.Version, rep.SampleCount, rep.DSLParseP50Ms, rep.DSLParseP95Ms, rep.CanvasZeroDOMClickErrorPx, rep.SpeechDrawStallRatePct)
+		}
+		return 0
+	}
+
+	if path := strings.TrimSpace(*replayTurnsFlag); path != "" {
+		style := config.TurnStyle(strings.TrimSpace(*replayStyleFlag))
+		if style != "" && style != config.TurnStyleTutorPatient && style != config.TurnStyleConciseFast {
+			fmt.Fprintf(os.Stderr, "dive-launcher: invalid --replay-style %q (want tutor_patient or concise_fast)\n", style)
+			return 2
+		}
+		rep, err := tutor.ReplayDecisionsFile(path, style)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "dive-launcher: replay failed: %v\n", err)
+			return 1
+		}
+		if *jsonFlag {
+			enc := json.NewEncoder(os.Stdout)
+			enc.SetIndent("", "  ")
+			_ = enc.Encode(rep)
+		} else {
+			fmt.Printf("Dive Makeup %s replay (%s): cases=%d matched=%d flipped=%d accuracy=%.2f%% flip_rate=%.2f%%\n",
+				launcher.Version, rep.ReplayLayer, rep.TotalCases, rep.MatchedCases, rep.FlippedCases, rep.Accuracy*100, rep.FlipRate*100)
 		}
 		return 0
 	}

@@ -142,6 +142,10 @@ func (p *Provider) SetBudget(b *control.SessionBudget) {
 func (p *Provider) Name() string { return "custom" }
 
 func (p *Provider) Capabilities() realtime.ProviderCapabilities {
+	userCap := realtime.UserTranscriptNone
+	if p.opts.STT != nil {
+		userCap = realtime.UserTranscriptBatchFinal
+	}
 	return realtime.ProviderCapabilities{
 		SupportsOnDemandTurnImage:     true,
 		SupportsContinuousVideo:       false,
@@ -152,6 +156,7 @@ func (p *Provider) Capabilities() realtime.ProviderCapabilities {
 		SupportsResponseCancel:        true,
 		SupportsAudioTruncate:         false,
 		SupportsTextTurn:              true,
+		UserTranscriptCap:             userCap,
 		MaxImageBase64Bytes:           MaxImageBase64Bytes,
 		TargetMicSampleRate:           16000,
 		OutputSampleRate:              24000,
@@ -205,7 +210,9 @@ func (p *Provider) Connect(_ context.Context, policy config.SessionPolicy) error
 	p.policy = policy
 	p.baseURL = baseURL
 	p.protocol = policy.CustomProtocol()
-	if p.protocol != config.CustomProtocolAnthropic {
+	switch p.protocol {
+	case config.CustomProtocolAnthropic, config.CustomProtocolOpenAIResponses:
+	default:
 		p.protocol = config.CustomProtocolOpenAI
 	}
 	p.model = model
@@ -316,6 +323,16 @@ func (p *Provider) runTurn(turnCtx, parentCtx context.Context, sid, baseURL stri
 				return
 			}
 			rawUserText = strings.TrimSpace(transcribed)
+			if rawUserText != "" {
+				p.emitIfEpochValid(in.Epoch, realtime.Event{
+					Kind:       realtime.EventUserTranscript,
+					SessionID:  sid,
+					Epoch:      in.Epoch,
+					TurnID:     in.TurnID,
+					ObservedAt: time.Now(),
+					Text:       rawUserText,
+				})
+			}
 		}
 	}
 	userText := rawUserText
@@ -353,9 +370,12 @@ func (p *Provider) runTurn(turnCtx, parentCtx context.Context, sid, baseURL stri
 
 	var replyText string
 	var inTok, outTok int64
-	if protocol == config.CustomProtocolAnthropic {
+	switch protocol {
+	case config.CustomProtocolAnthropic:
 		replyText, inTok, outTok, err = p.callAnthropic(turnCtx, baseURL, model, apiKey, sysPrompt, history, userText, jpegB64)
-	} else {
+	case config.CustomProtocolOpenAIResponses:
+		replyText, inTok, outTok, err = p.callOpenAIResponses(turnCtx, baseURL, model, apiKey, sysPrompt, history, userText, jpegB64)
+	default:
 		replyText, inTok, outTok, err = p.callOpenAI(turnCtx, baseURL, model, apiKey, sysPrompt, history, userText, jpegB64)
 	}
 	if err != nil {
@@ -656,6 +676,125 @@ func (p *Provider) callAnthropic(ctx context.Context, baseURL, model string, api
 	return out.String(), parsed.Usage.InputTokens, parsed.Usage.OutputTokens, nil
 }
 
+// callOpenAIResponses invokes OpenAI's /v1/responses protocol with mandatory "store": false,
+// typed input_text/input_image items, and strict fail-closed handling of failed/incomplete/refusal
+// responses (v0.5.1 Batch 3.3).
+func (p *Provider) callOpenAIResponses(ctx context.Context, baseURL, model string, apiKey []byte, sysPrompt string, history []chatHistoryItem, userText, jpegB64 string) (string, int64, int64, error) {
+	inputItems := make([]map[string]any, 0, len(history)+1)
+	for _, h := range history {
+		if strings.TrimSpace(h.Text) == "" {
+			continue
+		}
+		partType := "input_text"
+		if h.Role == "assistant" {
+			partType = "output_text"
+		}
+		inputItems = append(inputItems, map[string]any{
+			"role": h.Role,
+			"content": []map[string]any{
+				{"type": partType, "text": h.Text},
+			},
+		})
+	}
+	userParts := []map[string]any{
+		{"type": "input_text", "text": userText},
+	}
+	if jpegB64 != "" {
+		userParts = append(userParts, map[string]any{
+			"type":      "input_image",
+			"image_url": "data:image/jpeg;base64," + jpegB64,
+		})
+	}
+	inputItems = append(inputItems, map[string]any{
+		"role":    "user",
+		"content": userParts,
+	})
+
+	bodyBytes, err := json.Marshal(map[string]any{
+		"model":             model,
+		"store":             false,
+		"max_output_tokens": defaultMaxReplyTokens,
+		"instructions":      sysPrompt,
+		"input":             inputItems,
+	})
+	if err != nil {
+		return "", 0, 0, err
+	}
+
+	endpoint := buildEndpointPath(baseURL, "/responses")
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
+	if err != nil {
+		return "", 0, 0, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if trimmed := bytes.TrimSpace(apiKey); len(trimmed) > 0 {
+		if bytes.ContainsAny(trimmed, "\r\n") {
+			return "", 0, 0, errors.New("custom: API key contains invalid header characters")
+		}
+		req.Header.Set("Authorization", "Bearer "+string(trimmed))
+	}
+
+	resp, err := p.httpClient.Do(req)
+	if err != nil {
+		return "", 0, 0, errors.New("custom: network request failed")
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodyBytes))
+	if err != nil {
+		return "", 0, 0, errors.New("custom: failed to read upstream response")
+	}
+	if err := classifyHTTPStatus(resp.StatusCode); err != nil {
+		return "", 0, 0, err
+	}
+
+	var parsed struct {
+		Status string `json:"status"`
+		Error  *struct {
+			Code string `json:"code"`
+		} `json:"error"`
+		Output []struct {
+			Type    string `json:"type"`
+			Status  string `json:"status"`
+			Content []struct {
+				Type    string `json:"type"`
+				Text    string `json:"text"`
+				Refusal string `json:"refusal"`
+			} `json:"content"`
+		} `json:"output"`
+		Usage struct {
+			InputTokens  int64 `json:"input_tokens"`
+			OutputTokens int64 `json:"output_tokens"`
+		} `json:"usage"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return "", 0, 0, errors.New("custom: malformed upstream JSON response")
+	}
+	if parsed.Error != nil {
+		return "", parsed.Usage.InputTokens, parsed.Usage.OutputTokens, errors.New("custom: responses API returned upstream error")
+	}
+	switch strings.ToLower(strings.TrimSpace(parsed.Status)) {
+	case "", "completed":
+	case "incomplete":
+		return "", parsed.Usage.InputTokens, parsed.Usage.OutputTokens, errors.New("custom: responses API returned incomplete status")
+	case "failed", "cancelled":
+		return "", parsed.Usage.InputTokens, parsed.Usage.OutputTokens, fmt.Errorf("custom: responses API status %s", parsed.Status)
+	default:
+		return "", parsed.Usage.InputTokens, parsed.Usage.OutputTokens, fmt.Errorf("custom: responses API unexpected status %q", parsed.Status)
+	}
+	var out strings.Builder
+	for _, item := range parsed.Output {
+		for _, part := range item.Content {
+			switch part.Type {
+			case "refusal":
+				return "", parsed.Usage.InputTokens, parsed.Usage.OutputTokens, errors.New("custom: responses API model refused request")
+			case "output_text":
+				out.WriteString(part.Text)
+			}
+		}
+	}
+	return out.String(), parsed.Usage.InputTokens, parsed.Usage.OutputTokens, nil
+}
+
 func buildEndpointPath(baseURL, suffix string) string {
 	b := strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	if strings.HasSuffix(b, suffix) {
@@ -787,14 +926,23 @@ func ProbeConnection(ctx context.Context, protocol config.CustomProtocol, rawBas
 	}
 	var fallbackURL string
 	var body []byte
-	if protocol == config.CustomProtocolAnthropic {
+	switch protocol {
+	case config.CustomProtocolAnthropic:
 		fallbackURL = buildEndpointPath(baseURL, "/messages")
 		body, _ = json.Marshal(map[string]any{
 			"model":      m,
 			"max_tokens": 1,
 			"messages":   []map[string]string{{"role": "user", "content": "hi"}},
 		})
-	} else {
+	case config.CustomProtocolOpenAIResponses:
+		fallbackURL = buildEndpointPath(baseURL, "/responses")
+		body, _ = json.Marshal(map[string]any{
+			"model":             m,
+			"store":             false,
+			"max_output_tokens": 16,
+			"input":             "hi",
+		})
+	default:
 		fallbackURL = buildEndpointPath(baseURL, "/chat/completions")
 		body, _ = json.Marshal(map[string]any{
 			"model":      m,

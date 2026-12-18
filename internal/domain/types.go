@@ -167,6 +167,7 @@ type ObservationSnapshot struct {
 	CapturedAt         time.Time
 	Layout             CompositionLayout
 	ActiveWindow       WindowIdentity
+	FocusTargetWindow  *WindowIdentity // Optional broker-verified non-foreground target for ActionFocusWindow (v0.5.1 Batch 3.2).
 	TopModalWindow     *WindowIdentity
 	TargetRegionDigest string // visual hash around target point for pre-dispatch verification
 	EncodedJPEG        []byte
@@ -215,9 +216,12 @@ type Action struct {
 	MouseButton    string
 	Hold           bool
 	TargetWindowID string
-	Summary        string
-	Irreversible   bool
-	BaseRisk       ActionRisk
+	// TargetPID is strictly broker-authoritative (stamped by SafetyBroker after target verification
+	// and before approval digest minting); proposers MUST leave it 0 (validateActionSyntax rejects non-zero).
+	TargetPID    int
+	Summary      string
+	Irreversible bool
+	BaseRisk     ActionRisk
 }
 
 // ActionProposal wraps an Action with strict epoch, observation, and policy versioning.

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
@@ -80,6 +81,7 @@ type mygoMicAdapter struct {
 	onError      func(error)
 	curSessionID string
 	buf          []tutor.AudioFrame
+	streamSink   chan tutor.AudioFrame
 	capExceeded  bool
 	closed       bool
 	stopCh       chan struct{}
@@ -99,6 +101,19 @@ func (a *mygoMicAdapter) appendFrameLocked(capHandle *mygoadapter.MicCapturer, f
 	if a.curSessionID == "" || a.capExceeded {
 		return
 	}
+	af := tutor.AudioFrame{
+		SessionID: a.curSessionID,
+		Epoch:     fr.Epoch,
+		PCM16:     fr.PCM16,
+	}
+	if a.streamSink != nil {
+		// Production continuous Hands-Free streaming path: non-blocking forward to SessionCore consumer.
+		select {
+		case a.streamSink <- af:
+		default:
+		}
+		return
+	}
 	if len(a.buf) >= maxMicBufferedFrames {
 		// Fail closed on buffer cap: abort capture and drop buffered audio (never silently truncate; Pi P2-9).
 		a.capExceeded = true
@@ -106,11 +121,7 @@ func (a *mygoMicAdapter) appendFrameLocked(capHandle *mygoadapter.MicCapturer, f
 		capHandle.Abort()
 		return
 	}
-	a.buf = append(a.buf, tutor.AudioFrame{
-		SessionID: a.curSessionID,
-		Epoch:     fr.Epoch,
-		PCM16:     fr.PCM16,
-	})
+	a.buf = append(a.buf, af)
 }
 
 func (a *mygoMicAdapter) ensureOpenedLocked() error {
@@ -179,10 +190,47 @@ func (a *mygoMicAdapter) Start(sessionID string, epoch uint64) error {
 	}
 	a.curSessionID = sessionID
 	a.buf = nil
+	if a.streamSink != nil {
+		close(a.streamSink)
+		a.streamSink = nil
+	}
 	a.capExceeded = false
 	capHandle := a.capturer
 	a.mu.Unlock()
 	return capHandle.Start(epoch)
+}
+
+// StartHandsFreeStream implements HandsFreeStreamHandle for production continuous capture (v0.5.1 Codex P1).
+func (a *mygoMicAdapter) StartHandsFreeStream(sessionID string, epoch uint64) (<-chan tutor.AudioFrame, error) {
+	if strings.TrimSpace(sessionID) == "" {
+		return nil, errors.New("mic: sessionID is required")
+	}
+	a.mu.Lock()
+	if err := a.ensureOpenedLocked(); err != nil {
+		a.mu.Unlock()
+		return nil, err
+	}
+	if a.streamSink != nil {
+		close(a.streamSink)
+	}
+	ch := make(chan tutor.AudioFrame, 64)
+	a.curSessionID = sessionID
+	a.buf = nil
+	a.streamSink = ch
+	a.capExceeded = false
+	capHandle := a.capturer
+	a.mu.Unlock()
+	if err := capHandle.Start(epoch); err != nil {
+		a.mu.Lock()
+		if a.streamSink == ch {
+			close(a.streamSink)
+			a.streamSink = nil
+			a.curSessionID = ""
+		}
+		a.mu.Unlock()
+		return nil, err
+	}
+	return ch, nil
 }
 
 func (a *mygoMicAdapter) StopAndCommit() ([]tutor.AudioFrame, error) {
@@ -237,6 +285,10 @@ func (a *mygoMicAdapter) Abort() {
 	capHandle := a.capturer
 	a.curSessionID = ""
 	a.buf = nil
+	if a.streamSink != nil {
+		close(a.streamSink)
+		a.streamSink = nil
+	}
 	a.capExceeded = false
 	a.mu.Unlock()
 	if capHandle != nil {
@@ -254,6 +306,10 @@ func (a *mygoMicAdapter) Close() error {
 	capHandle := a.capturer
 	a.curSessionID = ""
 	a.buf = nil
+	if a.streamSink != nil {
+		close(a.streamSink)
+		a.streamSink = nil
+	}
 	close(a.stopCh)
 	a.mu.Unlock()
 
@@ -317,10 +373,11 @@ type DesktopApp struct {
 	smokeErr       atomic.Value
 
 	// Ordered latest-wins persistence for rapid UI preference switches (Codex P2-2).
-	prefSaveMu             sync.Mutex
-	langSeq                atomic.Uint64
-	themeSeq               atomic.Uint64
-	onProtectionChangeFunc atomic.Value // func(bool) invoked on main thread when HideWindowsFromScreenShare changes
+	prefSaveMu              sync.Mutex
+	langSeq                 atomic.Uint64
+	themeSeq                atomic.Uint64
+	onProtectionChangeFunc  atomic.Value // func(bool) invoked on main thread when HideWindowsFromScreenShare changes
+	onLiveBarDockChangeFunc atomic.Value // func(config.LiveBarDock) invoked on main thread when UI.LiveBarDock changes
 
 	stopOnce  sync.Once
 	unsub     func()
@@ -406,9 +463,11 @@ func NewDesktopAppWithOptions(opts DesktopAppOptions) *DesktopApp {
 
 	var audioSink tutor.AudioSink
 	var playbackClock *media.PlaybackClock
+	var playbackRef *media.PlaybackReference
 	if sp, err := mygoadapter.NewStreamingPlayer(24000, 1, 60*time.Second, initialEpoch); err == nil {
 		audioSink = sp
 		playbackClock = sp.Clock()
+		playbackRef = sp.PlaybackReference()
 	}
 	// Lazy mic adapter: does NOT open audio hardware until first BeginPTT (Pi P2-4).
 	var appRef atomic.Pointer[DesktopApp]
@@ -460,6 +519,7 @@ func NewDesktopAppWithOptions(opts DesktopAppOptions) *DesktopApp {
 		Mic:             micHandle,
 		Audio:           audioSink,
 		PlaybackClock:   playbackClock,
+		PlaybackRef:     playbackRef,
 		Permissions:     mygoPermissionAdapter{},
 		OverlayManager:  ovMgr,
 		Epochs:          epochs,
@@ -840,11 +900,23 @@ func NewDesktopAppWithOptions(opts DesktopAppOptions) *DesktopApp {
 	app.Settings.OnTestConnectionWithDraft = func(cfg config.Config, slot config.SecretKey, draftKey []byte, excludeDedicated bool) (time.Duration, error) {
 		return app.Core.testProviderConnection(context.Background(), cfg, slot, draftKey, excludeDedicated)
 	}
+	app.Settings.OnTestConnectionCtx = func(ctx context.Context, cfg config.Config, slot config.SecretKey, draftKey []byte, excludeDedicated bool) (time.Duration, error) {
+		return app.Core.testProviderConnection(ctx, cfg, slot, draftKey, excludeDedicated)
+	}
 	app.Settings.OnTestDecisionConnection = func(cfg config.Config, draftKey []byte) (time.Duration, error) {
 		return app.Core.TestDecisionConnection(context.Background(), cfg, draftKey)
 	}
 	app.Settings.OnTestDecisionConnectionWithDraft = func(cfg config.Config, slot config.SecretKey, draftKey []byte, excludeDedicated bool) (time.Duration, error) {
 		return app.Core.testDecisionConnection(context.Background(), cfg, slot, draftKey, excludeDedicated)
+	}
+	app.Settings.OnTestDecisionConnectionCtx = func(ctx context.Context, cfg config.Config, slot config.SecretKey, draftKey []byte, excludeDedicated bool) (time.Duration, error) {
+		return app.Core.testDecisionConnection(ctx, cfg, slot, draftKey, excludeDedicated)
+	}
+	app.Settings.OnTestPlannerConnectionCtx = func(ctx context.Context, cfg config.Config, slot config.SecretKey, draftKey []byte, excludeDedicated bool) (time.Duration, error) {
+		return app.Core.testPlannerConnection(ctx, cfg, slot, draftKey, excludeDedicated)
+	}
+	app.Settings.OnTestRoleEndpointCtx = func(ctx context.Context, slot config.SecretKey, protocol config.CustomProtocol, baseURL string, draftSlot config.SecretKey, draftKey []byte, excludeDedicated bool) (time.Duration, error) {
+		return app.Core.TestRoleEndpointConnection(ctx, slot, protocol, baseURL, draftSlot, draftKey, excludeDedicated)
 	}
 	app.Settings.OnTestPlannerConnection = func(cfg config.Config, draftKey []byte) (time.Duration, error) {
 		return app.Core.TestPlannerConnection(context.Background(), cfg, draftKey)
@@ -892,6 +964,9 @@ func NewDesktopAppWithOptions(opts DesktopAppOptions) *DesktopApp {
 			app.broadcastReduceMotion(cfg.UI.ReduceMotion)
 			if fn, ok := app.onProtectionChangeFunc.Load().(func(bool)); ok && fn != nil {
 				fn(cfg.Privacy.HideWindowsFromScreenShare)
+			}
+			if fn, ok := app.onLiveBarDockChangeFunc.Load().(func(config.LiveBarDock)); ok && fn != nil {
+				fn(cfg.UI.EffectiveLiveBarDock())
 			}
 			go refreshOnboardingProviderReady()
 		}
@@ -1354,9 +1429,14 @@ func (a *DesktopApp) Run() error {
 		}
 		hideFromShare := a.Core.Config().Privacy.HideWindowsFromScreenShare
 
-		// 1. LiveBar (non-focusing floating panel) anchored cleanly near top-center of the primary display WorkArea.
+		// 1. LiveBar (non-focusing floating panel) anchored cleanly via ComputeLiveBarAnchor
+		// respecting WorkArea-first semantics and macOS notch fallback inset (v0.5.1 Batch 1.4).
 		liveOpts := LiveBarWindowOptions(a.LiveBar)
-		if initDisplays := mygo.Screen.Displays(); len(initDisplays) > 0 {
+		computePrimaryLiveBarPos := func(dock config.LiveBarDock, w, h int) *mygo.Point {
+			initDisplays := mygo.Screen.Displays()
+			if len(initDisplays) == 0 {
+				return nil
+			}
 			prim := initDisplays[0]
 			for _, d := range initDisplays {
 				if d.Primary {
@@ -1364,18 +1444,38 @@ func (a *DesktopApp) Run() error {
 					break
 				}
 			}
-			wa := selectOverlayBounds(prim)
-			x := wa.X + (wa.Width-liveOpts.Width)/2
-			if x < wa.X {
-				x = wa.X
+			waRect := domain.Rect{
+				X: float64(prim.WorkArea.X), Y: float64(prim.WorkArea.Y),
+				Width: float64(prim.WorkArea.Width), Height: float64(prim.WorkArea.Height),
 			}
-			y := wa.Y + 18
-			liveOpts.Position = &mygo.Point{X: x, Y: y}
+			boundsRect := domain.Rect{
+				X: float64(prim.Bounds.X), Y: float64(prim.Bounds.Y),
+				Width: float64(prim.Bounds.Width), Height: float64(prim.Bounds.Height),
+			}
+			pt := ComputeLiveBarAnchor(dock, float64(w), float64(h), waRect, boundsRect, runtime.GOOS)
+			return &mygo.Point{X: int(pt.X), Y: int(pt.Y)}
+		}
+		if pos := computePrimaryLiveBarPos(a.Core.Config().UI.EffectiveLiveBarDock(), liveOpts.Width, liveOpts.Height); pos != nil {
+			liveOpts.Position = pos
 		}
 		liveWin := mygo.NewWindow(liveOpts)
 		applyWindowAppIcon(liveWin)
 		applyNormalWindowProtection(liveWin, hideFromShare, false)
 		liveWin.SetVisibleOnAllWorkspaces(true)
+		a.onLiveBarDockChangeFunc.Store(func(dock config.LiveBarDock) {
+			mygo.RunOnMain(func() {
+				w, h := liveWin.Size()
+				if w <= 0 {
+					w = liveBarWindowWidth
+				}
+				if h <= 0 {
+					h = liveBarCompactH
+				}
+				if pos := computePrimaryLiveBarPos(dock, w, h); pos != nil {
+					liveWin.SetPosition(pos.X, pos.Y)
+				}
+			})
+		})
 		a.LiveBar.OnDesiredHeight = func(h int) {
 			if h < liveBarCompactH {
 				h = liveBarCompactH
@@ -1415,7 +1515,15 @@ func (a *DesktopApp) Run() error {
 			}
 			inputWin.Hide()
 		})
+		inputWin.OnHide(func() {
+			if a.Core != nil {
+				a.Core.AbortMicIfOwnedBy(PTTSourceQuickInput)
+			}
+		})
 		inputWin.OnClose(func(e *mygo.CloseEvent) {
+			if a.Core != nil {
+				a.Core.AbortMicIfOwnedBy(PTTSourceQuickInput)
+			}
 			if quitting.Load() {
 				return
 			}
@@ -1455,6 +1563,9 @@ func (a *DesktopApp) Run() error {
 		applyNormalWindowProtection(settingsWin, hideFromShare, false)
 		settingsWin.OnHide(func() {
 			a.settingsVisible.Store(false)
+			if a.Core != nil {
+				a.Core.AbortMicIfOwnedBy(PTTSourceSettings)
+			}
 			if a.Settings != nil {
 				if a.Settings.V041 != nil {
 					a.Settings.V041.CancelPendingUpdateCheck()
@@ -1467,6 +1578,9 @@ func (a *DesktopApp) Run() error {
 		})
 		settingsWin.OnClose(func(e *mygo.CloseEvent) {
 			a.settingsVisible.Store(false)
+			if a.Core != nil {
+				a.Core.AbortMicIfOwnedBy(PTTSourceSettings)
+			}
 			if a.Settings != nil {
 				if a.Settings.V041 != nil {
 					a.Settings.V041.CancelPendingUpdateCheck()
@@ -2269,6 +2383,54 @@ func (a *DesktopApp) Run() error {
 		a.Settings.OnRecheckPerms = func() { refreshPermissionsUI(true) }
 		a.Settings.OnRestartAfterTCC = func() { executeIssueAction(control.ActionRestartAfterTCC) }
 		a.Settings.OnOpenReplay = openReplay
+		buildSupportReport := func() SanitizedSupportReport {
+			cfg := a.Core.Config()
+			perms := control.PermissionSnapshot{
+				ScreenRecording: "unknown",
+				Microphone:      "unknown",
+			}
+			if a.Settings.ScreenPermStatus != nil {
+				perms.ScreenRecording = a.Settings.ScreenPermStatus.Get()
+			}
+			if a.Settings.MicPermStatus != nil {
+				perms.Microphone = a.Settings.MicPermStatus.Get()
+			}
+			displayCount := 0
+			if a.Settings.Displays != nil && a.Settings.Displays.Get() != nil {
+				displayCount = len(*a.Settings.Displays.Get())
+			}
+			return BuildSanitizedSupportReport(cfg, perms, displayCount, func(sk config.SecretKey) bool {
+				ok, _ := a.Core.HasAPIKey(sk)
+				return ok
+			}, nil)
+		}
+		a.Settings.OnBuildSupportReport = func() (string, error) {
+			raw, err := FormatSupportReportJSON(buildSupportReport())
+			if err != nil {
+				return "", err
+			}
+			return string(raw), nil
+		}
+		a.Settings.OnExportSupportReport = func() (string, string, error) {
+			rep := buildSupportReport()
+			raw, err := FormatSupportReportJSON(rep)
+			if err != nil {
+				return "", "", err
+			}
+			dir := ""
+			if cfgPath, pErr := config.DefaultConfigPath(); pErr == nil && strings.TrimSpace(cfgPath) != "" {
+				dir = filepath.Dir(cfgPath)
+			}
+			if strings.TrimSpace(dir) == "" {
+				dir = os.TempDir()
+			}
+			name := fmt.Sprintf("dive-support-%s.json", time.Now().UTC().Format("20060102T150405Z"))
+			outPath := filepath.Join(dir, "diagnostics", name)
+			if err := ExportSanitizedSupportReport(outPath, rep); err != nil {
+				return "", "", err
+			}
+			return string(raw), outPath, nil
+		}
 
 		// Wire two-step user consent mode switching strictly through dive-launcher's local control socket (ADR-0004).
 		a.LiveBar.OnConfirmEnableExec = func() {
@@ -2437,6 +2599,9 @@ func (a *DesktopApp) Run() error {
 		}
 
 		a.QuickInput.OnClose = func() {
+			if a.Core != nil {
+				a.Core.AbortMicIfOwnedBy(PTTSourceQuickInput)
+			}
 			a.QuickInput.ErrorText.Set("")
 			inputWin.Hide()
 		}
@@ -2462,6 +2627,9 @@ func (a *DesktopApp) Run() error {
 		}
 		a.Settings.OnClose = func() {
 			a.settingsVisible.Store(false)
+			if a.Core != nil {
+				a.Core.AbortMicIfOwnedBy(PTTSourceSettings)
+			}
 			a.Settings.ClearDraft()
 			if a.Settings.V041 != nil {
 				a.Settings.V041.CancelPendingUpdateCheck()

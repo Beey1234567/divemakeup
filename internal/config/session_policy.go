@@ -23,43 +23,51 @@ var (
 // so modifying provider/endpoint/key/display settings while a session is live can NEVER route
 // an old secret to a new endpoint or silently expand screen sharing without explicit re-consent.
 type SessionPolicy struct {
-	sessionID            string
-	epoch                uint64
-	createdAt            time.Time
-	provider             ProviderID
-	region               QwenRegion
-	model                string
-	endpoint             string
-	customProtocol       CustomProtocol
-	disableThinking      bool
-	reasoningEffort      string
-	workspaceID          string
-	secretKey            SecretKey
-	decisionStrategy     DecisionStrategy
-	decisionBackend      DecisionBackend
-	decisionVerifyMode   VerifyMode
-	decisionModel        string
-	decisionEndpoint     string
-	decisionSecretKey    SecretKey
-	decisionFallbackKey  SecretKey
-	grounding            GroundingConfig
-	speech               SpeechConfig
-	plannerEnabled       bool
-	plannerProtocol      CustomProtocol
-	plannerBaseURL       string
-	plannerModel         string
-	shareMode            domain.ShareMode
-	authorizedDisplayIDs []string
-	includeSecondaryTile bool
-	micAllowed           bool
-	handsFreeAllowed     bool
-	protectTerminals     bool
-	extraBlockedKeywords []string
-	maxJPEGBytes         int
-	maxSessionDuration   time.Duration
-	softCostWarningUSD   float64
-	hardCostLimitUSD     float64
-	policyHash           string
+	sessionID                    string
+	epoch                        uint64
+	createdAt                    time.Time
+	provider                     ProviderID
+	region                       QwenRegion
+	model                        string
+	endpoint                     string
+	customProtocol               CustomProtocol
+	disableThinking              bool
+	reasoningEffort              string
+	workspaceID                  string
+	secretKey                    SecretKey
+	decisionStrategy             DecisionStrategy
+	decisionBackend              DecisionBackend
+	decisionVerifyMode           VerifyMode
+	decisionModel                string
+	decisionEndpoint             string
+	decisionSecretKey            SecretKey
+	decisionFallbackKey          SecretKey
+	grounding                    GroundingConfig
+	speech                       SpeechConfig
+	plannerEnabled               bool
+	plannerProtocol              CustomProtocol
+	plannerBaseURL               string
+	plannerModel                 string
+	shareMode                    domain.ShareMode
+	authorizedDisplayIDs         []string
+	includeSecondaryTile         bool
+	micAllowed                   bool
+	handsFreeAllowed             bool
+	preRollMillis                int
+	enableExperimentalEchoFilter bool
+	turnStyle                    TurnStyle
+	enableFastTurnJudge          bool
+	turnJudgeEndpoint            string
+	turnJudgeModel               string
+	idleSleepSeconds             int
+	idleTimeoutMinutes           int
+	protectTerminals             bool
+	extraBlockedKeywords         []string
+	maxJPEGBytes                 int
+	maxSessionDuration           time.Duration
+	softCostWarningUSD           float64
+	hardCostLimitUSD             float64
+	policyHash                   string
 }
 
 // SessionPolicyInput carries the validated Config plus session-start bindings (pinned display, mic grant).
@@ -129,42 +137,50 @@ func BuildSessionPolicy(in SessionPolicyInput) (SessionPolicy, error) {
 
 	micGranted := in.MicAllowed && in.Config.Audio.MicEnabled
 	p := SessionPolicy{
-		sessionID:            sid,
-		epoch:                in.Epoch,
-		createdAt:            createdAt,
-		provider:             in.Config.Provider.Active,
-		region:               in.Config.Provider.QwenRegion,
-		model:                in.Config.Provider.ActiveModel(),
-		endpoint:             endpoint,
-		customProtocol:       in.Config.Provider.EffectiveCustomProtocol(),
-		disableThinking:      in.Config.Provider.DisableThinking,
-		reasoningEffort:      strings.TrimSpace(in.Config.Provider.ReasoningEffort),
-		workspaceID:          strings.TrimSpace(in.Config.Provider.WorkspaceID),
-		secretKey:            in.Config.Provider.ActiveSecretKey(),
-		decisionStrategy:     in.Config.Decision.EffectiveStrategy(),
-		decisionBackend:      in.Config.Decision.EffectiveBackend(),
-		decisionVerifyMode:   in.Config.Decision.EffectiveVerifyMode(),
-		decisionModel:        in.Config.Decision.ActiveModel(),
-		decisionEndpoint:     effectiveDecisionEndpoint(in.Config.Decision),
-		decisionSecretKey:    in.Config.Decision.ActiveSecretKey(),
-		decisionFallbackKey:  FallbackSecretKeyForDecision(in.Config.Decision),
-		grounding:            in.Config.Grounding,
-		speech:               in.Config.Speech,
-		plannerEnabled:       in.Config.Planner.Enabled,
-		plannerProtocol:      in.Config.Planner.EffectiveProtocol(),
-		plannerBaseURL:       strings.TrimSpace(in.Config.Planner.BaseURL),
-		plannerModel:         strings.TrimSpace(in.Config.Planner.Model),
-		shareMode:            mode,
-		authorizedDisplayIDs: authDisplays,
-		includeSecondaryTile: includeSecondary,
-		micAllowed:           micGranted,
-		handsFreeAllowed:     micGranted && in.Config.Audio.HandsFreeEnabled,
-		protectTerminals:     in.Config.Privacy.ProtectTerminals,
-		extraBlockedKeywords: extraKW,
-		maxJPEGBytes:         in.Config.Privacy.MaxJPEGBytes,
-		maxSessionDuration:   time.Duration(in.Config.Budget.MaxSessionMinutes) * time.Minute,
-		softCostWarningUSD:   in.Config.Budget.SoftCostWarningUSD,
-		hardCostLimitUSD:     in.Config.Budget.HardCostLimitUSD,
+		sessionID:                    sid,
+		epoch:                        in.Epoch,
+		createdAt:                    createdAt,
+		provider:                     in.Config.Provider.Active,
+		region:                       in.Config.Provider.QwenRegion,
+		model:                        in.Config.Provider.ActiveModel(),
+		endpoint:                     endpoint,
+		customProtocol:               in.Config.Provider.EffectiveCustomProtocol(),
+		disableThinking:              in.Config.Provider.DisableThinking,
+		reasoningEffort:              strings.TrimSpace(in.Config.Provider.ReasoningEffort),
+		workspaceID:                  strings.TrimSpace(in.Config.Provider.WorkspaceID),
+		secretKey:                    in.Config.Provider.ActiveSecretKey(),
+		decisionStrategy:             in.Config.Decision.EffectiveStrategy(),
+		decisionBackend:              in.Config.Decision.EffectiveBackend(),
+		decisionVerifyMode:           in.Config.Decision.EffectiveVerifyMode(),
+		decisionModel:                in.Config.Decision.ActiveModel(),
+		decisionEndpoint:             effectiveDecisionEndpoint(in.Config.Decision),
+		decisionSecretKey:            in.Config.Decision.ActiveSecretKey(),
+		decisionFallbackKey:          FallbackSecretKeyForDecision(in.Config.Decision),
+		grounding:                    in.Config.Grounding,
+		speech:                       in.Config.Speech,
+		plannerEnabled:               in.Config.Planner.Enabled,
+		plannerProtocol:              in.Config.Planner.EffectiveProtocol(),
+		plannerBaseURL:               strings.TrimSpace(in.Config.Planner.BaseURL),
+		plannerModel:                 strings.TrimSpace(in.Config.Planner.Model),
+		shareMode:                    mode,
+		authorizedDisplayIDs:         authDisplays,
+		includeSecondaryTile:         includeSecondary,
+		micAllowed:                   micGranted,
+		handsFreeAllowed:             micGranted && in.Config.Audio.HandsFreeEnabled,
+		preRollMillis:                in.Config.Audio.EffectivePreRollMillis(),
+		enableExperimentalEchoFilter: in.Config.Audio.EnableExperimentalEchoFilter,
+		turnStyle:                    in.Config.Audio.EffectiveTurnStyle(),
+		enableFastTurnJudge:          in.Config.Audio.EnableFastTurnJudge,
+		turnJudgeEndpoint:            strings.TrimSpace(in.Config.Audio.TurnJudgeEndpoint),
+		turnJudgeModel:               strings.TrimSpace(in.Config.Audio.TurnJudgeModel),
+		idleSleepSeconds:             in.Config.Budget.EffectiveIdleSleepSeconds(),
+		idleTimeoutMinutes:           in.Config.Budget.EffectiveIdleTimeoutMinutes(),
+		protectTerminals:             in.Config.Privacy.ProtectTerminals,
+		extraBlockedKeywords:         extraKW,
+		maxJPEGBytes:                 in.Config.Privacy.MaxJPEGBytes,
+		maxSessionDuration:           time.Duration(in.Config.Budget.MaxSessionMinutes) * time.Minute,
+		softCostWarningUSD:           in.Config.Budget.SoftCostWarningUSD,
+		hardCostLimitUSD:             in.Config.Budget.HardCostLimitUSD,
 	}
 	p.policyHash = computePolicyHash(p)
 	return p, nil
@@ -201,6 +217,14 @@ func (p SessionPolicy) ShareMode() domain.ShareMode          { return p.shareMod
 func (p SessionPolicy) IncludeSecondaryTile() bool           { return p.includeSecondaryTile }
 func (p SessionPolicy) MicAllowed() bool                     { return p.micAllowed }
 func (p SessionPolicy) HandsFreeAllowed() bool               { return p.handsFreeAllowed }
+func (p SessionPolicy) PreRollMillis() int                   { return p.preRollMillis }
+func (p SessionPolicy) EnableExperimentalEchoFilter() bool   { return p.enableExperimentalEchoFilter }
+func (p SessionPolicy) TurnStyle() TurnStyle                 { return p.turnStyle }
+func (p SessionPolicy) EnableFastTurnJudge() bool            { return p.enableFastTurnJudge }
+func (p SessionPolicy) TurnJudgeEndpoint() string            { return p.turnJudgeEndpoint }
+func (p SessionPolicy) TurnJudgeModel() string               { return p.turnJudgeModel }
+func (p SessionPolicy) IdleSleepSeconds() int                { return p.idleSleepSeconds }
+func (p SessionPolicy) IdleTimeoutMinutes() int              { return p.idleTimeoutMinutes }
 func (p SessionPolicy) ProtectTerminals() bool               { return p.protectTerminals }
 func (p SessionPolicy) MaxJPEGBytes() int                    { return p.maxJPEGBytes }
 func (p SessionPolicy) MaxSessionDuration() time.Duration    { return p.maxSessionDuration }
@@ -299,6 +323,10 @@ func (p SessionPolicy) RequiresReauthorization(next SessionPolicy) (bool, []stri
 	}
 	if p.handsFreeAllowed != next.handsFreeAllowed {
 		diffs = append(diffs, "hands_free_allowed")
+	}
+	if p.enableFastTurnJudge != next.enableFastTurnJudge ||
+		(next.enableFastTurnJudge && (p.turnJudgeEndpoint != next.turnJudgeEndpoint || p.turnJudgeModel != next.turnJudgeModel)) {
+		diffs = append(diffs, "turn_judge")
 	}
 	if p.protectTerminals != next.protectTerminals || !slices.Equal(p.extraBlockedKeywords, next.extraBlockedKeywords) {
 		diffs = append(diffs, "privacy_rules")
@@ -411,6 +439,16 @@ func computePolicyHash(p SessionPolicy) string {
 	writeStr("secondary", fmt.Sprintf("%t", p.includeSecondaryTile))
 	writeStr("mic", fmt.Sprintf("%t", p.micAllowed))
 	writeStr("hands_free", fmt.Sprintf("%t", p.handsFreeAllowed))
+	writeStr("pre_roll_ms", fmt.Sprintf("%d", p.preRollMillis))
+	writeStr("exp_echo_filter", fmt.Sprintf("%t", p.enableExperimentalEchoFilter))
+	writeStr("turn_style", string(p.turnStyle))
+	writeStr("fast_turn_judge", fmt.Sprintf("%t", p.enableFastTurnJudge))
+	if p.enableFastTurnJudge {
+		writeStr("turn_judge_endpoint", p.turnJudgeEndpoint)
+		writeStr("turn_judge_model", p.turnJudgeModel)
+	}
+	writeStr("idle_sleep_s", fmt.Sprintf("%d", p.idleSleepSeconds))
+	writeStr("idle_timeout_m", fmt.Sprintf("%d", p.idleTimeoutMinutes))
 	writeStr("protect_terminals", fmt.Sprintf("%t", p.protectTerminals))
 	writeSlice("extra_kw", p.extraBlockedKeywords)
 	writeStr("max_jpeg", fmt.Sprintf("%d", p.maxJPEGBytes))

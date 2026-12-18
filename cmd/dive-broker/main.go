@@ -302,6 +302,11 @@ func runServeDaemon(logger *slog.Logger, socketPath, sessionID, dbPath, ledgerPa
 		if snap.ObservationID == "" {
 			snap.ObservationID = fmt.Sprintf("obs-%d", time.Now().UnixNano())
 		}
+		if p.Action.Kind == domain.ActionFocusWindow && strings.TrimSpace(p.Action.TargetWindowID) != "" {
+			if targetWin, lErr := obs.LookupWindow(ctx, p.Action.TargetWindowID); lErr == nil {
+				snap.FocusTargetWindow = &targetWin
+			}
+		}
 		snap.TargetRegionDigest = broker.ComputeFrameDigest(snap.EncodedJPEG)
 		return snap, nil
 	}
@@ -321,6 +326,7 @@ func runServeDaemon(logger *slog.Logger, socketPath, sessionID, dbPath, ledgerPa
 			Executor:               exec,
 			Verifier:               liveVerifier,
 			PreDispatchSettleDelay: 35 * time.Millisecond, // Pi Shard 1 P1-1: single-capture JPEG patch verification active in production.
+			PostApprovalFocusWait:  broker.DefaultPostApprovalFocusWait,
 			Telemetry:              rec,
 			RelaxedApproval:        false, // Codex P0-1: Always enforce strict interactive approval in production builds.
 		},

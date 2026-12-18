@@ -834,16 +834,17 @@ func (m *LocalLLMManager) Start(ctx context.Context, modelID, customGGUF, custom
 	config.ZeroBytes(rawTok)
 	tokenBytes := []byte(tokenStr)
 
+	cliGGUF := NormalizeWindowsVerbatimPathForLegacyConsumer(ggufPath)
 	args := []string{
 		"--host", "127.0.0.1",
 		"--port", strconv.Itoa(port),
-		"--model", ggufPath,
+		"--model", cliGGUF,
 		"--alias", servedAlias,
 		"--ctx-size", strconv.Itoa(contextSize),
 		"--no-webui",
 	}
 	if mmprojPath != "" {
-		args = append(args, "--mmproj", mmprojPath)
+		args = append(args, "--mmproj", NormalizeWindowsVerbatimPathForLegacyConsumer(mmprojPath))
 	}
 	if normAccel == config.LocalAccelCPU {
 		args = append(args, "-ngl", "0")

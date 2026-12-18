@@ -186,29 +186,38 @@ const (
 	phaseTerminal
 )
 
+type bufferedToolOutput struct {
+	connGen uint64
+	turnSeq uint64
+	respID  string
+	epoch   uint64
+	payload []byte
+}
+
 type qwenTurnState struct {
-	seq               uint64
-	sessionID         string
-	turnID            string
-	epoch             uint64
-	phase             turnPhase
-	obsID             string
-	displayRev        uint64
-	targetRev         uint64
-	defaultTileID     string
-	commitSentOnWire  bool
-	committedOnce     sync.Once
-	committedCh       chan struct{}
-	commitErrCh       chan error
-	activeResponseID  string
-	responseHadTools  bool
-	audioWasStreamed  bool
-	callsInResponse   int
-	callsInTurn       int
-	toolContinuations int
-	contReservation   *control.Reservation
-	seenCalls         map[string]struct{}
-	cancel            context.CancelFunc
+	seq                uint64
+	sessionID          string
+	turnID             string
+	epoch              uint64
+	phase              turnPhase
+	obsID              string
+	displayRev         uint64
+	targetRev          uint64
+	defaultTileID      string
+	commitSentOnWire   bool
+	committedOnce      sync.Once
+	committedCh        chan struct{}
+	commitErrCh        chan error
+	activeResponseID   string
+	responseHadTools   bool
+	audioWasStreamed   bool
+	callsInResponse    int
+	callsInTurn        int
+	toolContinuations  int
+	contReservation    *control.Reservation
+	seenCalls          map[string]struct{}
+	pendingToolOutputs []bufferedToolOutput
+	cancel             context.CancelFunc
 }
 
 func (t *qwenTurnState) markCommitted() {
@@ -721,6 +730,7 @@ func (p *Provider) SubmitTurn(ctx context.Context, in realtime.TurnInput) error 
 			p.invalidatedTurnSeq = turn.seq
 		}
 		if p.activeTurn == turn {
+			turn.pendingToolOutputs = nil
 			turn.phase = phaseTerminal
 			p.activeTurn = nil
 		}
@@ -965,6 +975,7 @@ func (p *Provider) retireActiveTurnLocked(t *qwenTurnState, prevEpoch uint64) (t
 		contResToRelease = t.contReservation
 		t.contReservation = nil
 	}
+	t.pendingToolOutputs = nil
 	p.activeTurn = nil
 
 	if needClear {
@@ -1072,6 +1083,7 @@ func (p *Provider) Close() error {
 				reservations = append(reservations, *p.activeTurn.contReservation)
 				p.activeTurn.contReservation = nil
 			}
+			p.activeTurn.pendingToolOutputs = nil
 			p.activeTurn = nil
 		}
 		for k, info := range p.respBillingMap {
@@ -1670,6 +1682,22 @@ func (p *Provider) handleFunctionCallDone(connCtx context.Context, ev serverEven
 	}
 	p.mu.Unlock()
 
+	bufferToolOutput := func(outPayload []byte) {
+		p.mu.Lock()
+		if p.connGen == gen && p.activeTurn == t && t.phase == phaseGenerating &&
+			t.activeResponseID == respID && t.epoch > p.maxRevokedEpoch &&
+			t.seq > p.invalidatedTurnSeq && len(t.pendingToolOutputs) < MaxToolCallsPerResponse {
+			t.pendingToolOutputs = append(t.pendingToolOutputs, bufferedToolOutput{
+				connGen: gen,
+				turnSeq: tSeq,
+				respID:  respID,
+				epoch:   tctx.Epoch,
+				payload: outPayload,
+			})
+		}
+		p.mu.Unlock()
+	}
+
 	env, cmds, err := parseAnnotateScreenToolCall(ev.Name, ev.Arguments, tctx)
 	if err != nil {
 		errCode := "invalid_arguments"
@@ -1678,7 +1706,7 @@ func (p *Provider) handleFunctionCallDone(connCtx context.Context, ev serverEven
 		}
 		p.emitWarning(errCode, "rejected model tool call")
 		if outPayload, mErr := buildFunctionCallOutputPayload(p.nextEventID("fco"), callID, false, 0, errCode); mErr == nil {
-			_ = p.enqueueMedia(connCtx, outboundFrame{connGen: gen, turnSeq: tSeq, epoch: tctx.Epoch, kind: frameTurnData, payload: outPayload})
+			bufferToolOutput(outPayload)
 		}
 		return
 	}
@@ -1694,7 +1722,7 @@ func (p *Provider) handleFunctionCallDone(connCtx context.Context, ev serverEven
 	})
 
 	if outPayload, mErr := buildFunctionCallOutputPayload(p.nextEventID("fco"), callID, true, len(cmds), ""); mErr == nil {
-		_ = p.enqueueMedia(connCtx, outboundFrame{connGen: gen, turnSeq: tSeq, epoch: tctx.Epoch, kind: frameTurnData, payload: outPayload})
+		bufferToolOutput(outPayload)
 	}
 }
 
@@ -1734,6 +1762,7 @@ func (p *Provider) handleResponseDone(connCtx context.Context, ev serverEvent) {
 	var errReason string
 	var wantContinue bool
 	var hitContinuationCap bool
+	var pendingOutputs []bufferedToolOutput
 
 	if matchesActive {
 		sid = t.sessionID
@@ -1741,10 +1770,13 @@ func (p *Provider) handleResponseDone(connCtx context.Context, ev serverEvent) {
 		ep = t.epoch
 		tSeq = t.seq
 		p.retireResponseLocked(respID)
+		pendingOutputs = t.pendingToolOutputs
+		t.pendingToolOutputs = nil
 
 		switch status {
 		case "completed":
 			if t.epoch <= p.maxRevokedEpoch || t.seq <= p.invalidatedTurnSeq {
+				pendingOutputs = nil
 				t.phase = phaseTerminal
 				p.activeTurn = nil
 			} else if t.responseHadTools {
@@ -1756,6 +1788,7 @@ func (p *Provider) handleResponseDone(connCtx context.Context, ev serverEvent) {
 					t.phase = phaseAwaitingResponse
 					wantContinue = true
 				} else {
+					pendingOutputs = nil
 					hitContinuationCap = true
 					emitAudioDone = t.audioWasStreamed
 					emitTurnComplete = true
@@ -1763,6 +1796,7 @@ func (p *Provider) handleResponseDone(connCtx context.Context, ev serverEvent) {
 					p.activeTurn = nil
 				}
 			} else {
+				pendingOutputs = nil
 				emitAudioDone = t.audioWasStreamed
 				emitTurnComplete = true
 				t.phase = phaseTerminal
@@ -1770,14 +1804,16 @@ func (p *Provider) handleResponseDone(connCtx context.Context, ev serverEvent) {
 			}
 
 		case "cancelled":
-			// Server-side or client-side cancellation releases activeTurn cleanly (Codex P1-07).
+			// Server-side or client-side cancellation releases activeTurn cleanly and discards buffered tool outputs (Codex P1-07/P1-8).
+			pendingOutputs = nil
 			t.phase = phaseTerminal
 			p.activeTurn = nil
 			emitTurnError = true
 			errReason = "response_cancelled"
 
 		case "failed", "incomplete":
-			// Unsuccessful responses NEVER dispatch a tool continuation and MUST release activeTurn (Codex P1-07).
+			// Unsuccessful responses NEVER dispatch tool outputs or continuations and MUST release activeTurn (Codex P1-07/P1-8).
+			pendingOutputs = nil
 			t.phase = phaseTerminal
 			p.activeTurn = nil
 			emitAudioDone = t.audioWasStreamed
@@ -1785,6 +1821,7 @@ func (p *Provider) handleResponseDone(connCtx context.Context, ev serverEvent) {
 			errReason = "response_" + status
 
 		default:
+			pendingOutputs = nil
 			t.phase = phaseTerminal
 			p.activeTurn = nil
 			emitTurnError = true
@@ -1870,12 +1907,36 @@ func (p *Provider) handleResponseDone(connCtx context.Context, ev serverEvent) {
 
 		contPayload, err := buildResponseCreatePayload(p.nextEventID("rc"), "")
 		if err != nil {
-			if contRes != nil && budget != nil {
-				budget.ReleaseReservation(*contRes)
-			}
+			p.abortContinuationTurn(connCtx, t, contRes, budget, sid, ep, tid, respID, "continuation_marshal_failed")
 			return
 		}
-		_ = p.enqueueMedia(connCtx, outboundFrame{connGen: gen, turnSeq: tSeq, epoch: ep, kind: frameResponseCreate, payload: contPayload})
+		// v0.5.1 Batch 1.5: Flush ALL buffered function_call_output frames strictly in order BEFORE
+		// response.create, checking every enqueueMedia error fail-closed.
+		for _, item := range pendingOutputs {
+			if item.connGen != gen || item.turnSeq != tSeq || item.respID != respID {
+				continue
+			}
+			if enqErr := p.enqueueMedia(connCtx, outboundFrame{
+				connGen: gen,
+				turnSeq: tSeq,
+				epoch:   ep,
+				kind:    frameTurnData,
+				payload: item.payload,
+			}); enqErr != nil {
+				p.abortContinuationTurn(connCtx, t, contRes, budget, sid, ep, tid, respID, "tool_output_enqueue_failed")
+				return
+			}
+		}
+		if enqErr := p.enqueueMedia(connCtx, outboundFrame{
+			connGen: gen,
+			turnSeq: tSeq,
+			epoch:   ep,
+			kind:    frameResponseCreate,
+			payload: contPayload,
+		}); enqErr != nil {
+			p.abortContinuationTurn(connCtx, t, contRes, budget, sid, ep, tid, respID, "continuation_enqueue_failed")
+			return
+		}
 		return
 	}
 
@@ -1911,6 +1972,40 @@ func (p *Provider) handleResponseDone(connCtx context.Context, ev serverEvent) {
 			ResponseID: respID,
 		})
 	}
+}
+
+func (p *Provider) abortContinuationTurn(connCtx context.Context, t *qwenTurnState, contRes *control.Reservation, budget *control.SessionBudget, sid string, ep uint64, tid, respID, reasonCode string) {
+	var emitAudioDone bool
+	p.mu.Lock()
+	if p.activeTurn == t {
+		emitAudioDone = t.audioWasStreamed
+		t.pendingToolOutputs = nil
+		t.contReservation = nil
+		t.phase = phaseTerminal
+		p.activeTurn = nil
+	}
+	p.mu.Unlock()
+	if contRes != nil && budget != nil {
+		budget.ReleaseReservation(*contRes)
+	}
+	if emitAudioDone {
+		p.emitCritical(connCtx, realtime.Event{
+			Kind:       realtime.EventAudioDone,
+			SessionID:  sid,
+			Epoch:      ep,
+			TurnID:     tid,
+			ResponseID: respID,
+		})
+	}
+	p.emitCritical(connCtx, realtime.Event{
+		Kind:       realtime.EventError,
+		SessionID:  sid,
+		Epoch:      ep,
+		TurnID:     tid,
+		ResponseID: respID,
+		ReasonCode: reasonCode,
+		Err:        fmt.Errorf("qwen: tool continuation aborted (%s)", reasonCode),
+	})
 }
 
 func (p *Provider) terminateTurnAfterBudgetDenial(connCtx context.Context, t *qwenTurnState, sid string, ep uint64, tid, respID string) {

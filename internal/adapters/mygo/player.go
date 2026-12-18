@@ -24,6 +24,7 @@ type StreamingPlayer struct {
 	dec               *media.StreamingPCMDecoder
 	player            *audio.Player
 	clock             *media.PlaybackClock
+	ref               *media.PlaybackReference
 	offEnd            func()
 	finishedEpoch     uint64
 	pendingFrameBytes int
@@ -42,10 +43,13 @@ func NewStreamingPlayer(sampleRate, channels int, maxDuration time.Duration, ini
 	player := audio.NewPlayer(dec)
 	player.SetPrimary(true)
 	clk := media.NewPlaybackClock(initialEpoch, media.DefaultMixerLatency, media.DefaultEchoTailSuppression, time.Now)
+	ref := media.NewPlaybackReference(time.Now)
+	dec.SetPlaybackReference(ref)
 	sp := &StreamingPlayer{
 		dec:    dec,
 		player: player,
 		clock:  clk,
+		ref:    ref,
 	}
 	sp.offEnd = player.OnEnd(func() {
 		sp.mu.Lock()
@@ -144,6 +148,11 @@ func (p *StreamingPlayer) Clock() *media.PlaybackClock {
 	return p.clock
 }
 
+// PlaybackReference returns the decoder-read-driven 16kHz playback reference shared with EchoGate.
+func (p *StreamingPlayer) PlaybackReference() *media.PlaybackReference {
+	return p.ref
+}
+
 // PlayedDuration implements tutor.AudioSink, reporting the live heard playback duration prior to Interrupt().
 func (p *StreamingPlayer) PlayedDuration() time.Duration {
 	return p.Position()
@@ -170,6 +179,9 @@ func (p *StreamingPlayer) PlayChime(kind media.ChimeKind) error {
 		return err
 	}
 	p.clock.OnChimePlayed(dur)
+	if p.ref != nil {
+		p.ref.FeedChimeFloat32(samples, rate, time.Now())
+	}
 	audio.NewSound(rate, 1, samples).Play()
 	return nil
 }
@@ -242,6 +254,9 @@ func (p *StreamingPlayer) Close() error {
 		p.offEnd()
 	}
 	_ = p.dec.Close()
+	if p.ref != nil {
+		p.ref.Clear()
+	}
 	p.player.Close()
 	p.mu.Unlock()
 	return nil

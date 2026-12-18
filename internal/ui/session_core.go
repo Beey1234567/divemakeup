@@ -15,6 +15,7 @@ import (
 	"time"
 
 	customprov "github.com/web-casa/divemakeup/internal/adapters/realtime/custom"
+	doubaoprov "github.com/web-casa/divemakeup/internal/adapters/realtime/doubao"
 	"github.com/web-casa/divemakeup/internal/adapters/realtime/gemini"
 	mockprov "github.com/web-casa/divemakeup/internal/adapters/realtime/mock"
 	openaiprov "github.com/web-casa/divemakeup/internal/adapters/realtime/openai"
@@ -22,6 +23,7 @@ import (
 	"github.com/web-casa/divemakeup/internal/config"
 	"github.com/web-casa/divemakeup/internal/control"
 	"github.com/web-casa/divemakeup/internal/decision"
+	"github.com/web-casa/divemakeup/internal/decision/grounding"
 	"github.com/web-casa/divemakeup/internal/domain"
 	"github.com/web-casa/divemakeup/internal/engine/realtime"
 	"github.com/web-casa/divemakeup/internal/engine/tutor"
@@ -54,15 +56,32 @@ const (
 	PTTSourceNone         PTTSource = ""
 	PTTSourceLiveBar      PTTSource = "livebar_hold"
 	PTTSourceGlobalToggle PTTSource = "global_toggle"
+	PTTSourceQuickInput   PTTSource = "quick_input"
+	PTTSourceSettings     PTTSource = "settings"
+	PTTSourceHandsFree    PTTSource = "hands_free"
 	PTTSourceAny          PTTSource = "any" // Used strictly by authoritative Stop/Safety abort paths.
 )
 
-// PTTLease models single-owner microphone capture ownership with frozen watchdog duration.
+// MicLeaseMode distinguishes PTT capture vs continuous Hands-Free awake/sleeping leases
+// under SessionCore's unified MicArbiter (v0.5.1 Batch 4.1, Codex P0-1).
+type MicLeaseMode uint8
+
+const (
+	MicModeNone MicLeaseMode = iota
+	MicModePTT
+	MicModeHandsFreeAwake
+	MicModeHandsFreeSleeping
+)
+
+// PTTLease models single-owner microphone capture ownership with frozen watchdog duration
+// and monotonic CaptureGen revocation fencing.
 type PTTLease struct {
 	Active      bool
 	Source      PTTSource
+	Mode        MicLeaseMode
 	SessionID   string
 	Epoch       uint64
+	CaptureGen  uint64
 	Token       uint64
 	MaxDuration time.Duration
 	StartedAt   time.Time
@@ -86,6 +105,13 @@ type MicCaptureHandle interface {
 	Close() error
 }
 
+// HandsFreeStreamHandle is an optional interface implemented by production microphone adapters
+// (e.g. mygoMicAdapter) to stream continuous 20ms PCM16LE frames into SessionCore's unified
+// MicArbiter + SleepWake + EchoGate consumer when HandsFreeEnabled is opted in (v0.5.1 Codex P1).
+type HandsFreeStreamHandle interface {
+	StartHandsFreeStream(sessionID string, epoch uint64) (<-chan tutor.AudioFrame, error)
+}
+
 // PermissionInspector queries M1-only permissions (Screen Recording + optional Mic) without MyGo coupling.
 type PermissionInspector interface {
 	CheckAll() (control.PermissionSnapshot, error)
@@ -107,24 +133,26 @@ type SessionCoreCallbacks struct {
 
 // SessionCoreOptions configures the pure-Go, zero-MyGo M1 Tutor session orchestrator.
 type SessionCoreOptions struct {
-	ConfigStore     *config.Store
-	OnboardingStore *config.OnboardingStore
-	Secrets         config.SecretStore
-	Observer        DetailedObserver
-	Mic             MicCaptureHandle
-	Audio           tutor.AudioSink
-	PlaybackClock   *media.PlaybackClock
-	Permissions     PermissionInspector
-	ProviderBuilder ProviderBuilder
-	OverlayManager  *OverlayManager
-	Epochs          *domain.EpochController
-	State           *control.StateMachine
-	ExclusionHealth *privacy.ExclusionHealthMachine
-	Logger          *slog.Logger
-	HostOS          string // Defaults to runtime.GOOS; injectable for cross-OS unit tests.
-	MarkerEnabled   bool
-	Callbacks       SessionCoreCallbacks
-	NowFn           func() time.Time
+	ConfigStore       *config.Store
+	OnboardingStore   *config.OnboardingStore
+	Secrets           config.SecretStore
+	Observer          DetailedObserver
+	Mic               MicCaptureHandle
+	Audio             tutor.AudioSink
+	PlaybackClock     *media.PlaybackClock
+	PlaybackRef       *media.PlaybackReference
+	Permissions       PermissionInspector
+	ProviderBuilder   ProviderBuilder
+	OverlayManager    *OverlayManager
+	Epochs            *domain.EpochController
+	State             *control.StateMachine
+	ExclusionHealth   *privacy.ExclusionHealthMachine
+	Logger            *slog.Logger
+	HostOS            string // Defaults to runtime.GOOS; injectable for cross-OS unit tests.
+	MarkerEnabled     bool
+	Callbacks         SessionCoreCallbacks
+	NowFn             func() time.Time
+	IdleCheckInterval time.Duration // Defaults to 5s; injectable for deterministic idle-timeout tests.
 }
 
 // SessionCore encapsulates ALL pure-Go M1 session orchestration (Zero-MyGo dependencies):
@@ -135,25 +163,27 @@ type SessionCoreOptions struct {
 //   - Onboarding state machine + bounded TCC restart + rollback-safe persistence + 3 offline sandboxes
 //   - Optional hands-free EnergyVAD + EchoGate processing loop
 type SessionCore struct {
-	cfgStore    *config.Store
-	onbStore    *config.OnboardingStore
-	secrets     config.SecretStore
-	observer    DetailedObserver
-	mic         MicCaptureHandle
-	audio       tutor.AudioSink
-	clock       *media.PlaybackClock
-	echoGate    *media.EchoGate
-	permissions PermissionInspector
-	buildProv   ProviderBuilder
-	overlays    *OverlayManager
-	epochs      *domain.EpochController
-	state       *control.StateMachine
-	exclHealth  *privacy.ExclusionHealthMachine
-	logger      *slog.Logger
-	hostOS      string
-	markerOn    bool
-	cb          SessionCoreCallbacks
-	nowFn       func() time.Time
+	cfgStore          *config.Store
+	onbStore          *config.OnboardingStore
+	secrets           config.SecretStore
+	observer          DetailedObserver
+	mic               MicCaptureHandle
+	audio             tutor.AudioSink
+	clock             *media.PlaybackClock
+	playbackRef       *media.PlaybackReference
+	echoGate          *media.EchoGate
+	permissions       PermissionInspector
+	buildProv         ProviderBuilder
+	overlays          *OverlayManager
+	epochs            *domain.EpochController
+	state             *control.StateMachine
+	exclHealth        *privacy.ExclusionHealthMachine
+	logger            *slog.Logger
+	hostOS            string
+	markerOn          bool
+	cb                SessionCoreCallbacks
+	nowFn             func() time.Time
+	idleCheckInterval time.Duration
 
 	// opMu + transitioning serialize ALL session lifecycle mutations (Start/Reauth/SaveConfig/SaveAPIKey)
 	// so concurrent starts or saves can NEVER leak dual providers or start with stale authorization (Pi P1-2).
@@ -174,12 +204,24 @@ type SessionCore struct {
 	pttMu          sync.Mutex
 	pttLease       PTTLease
 	pttTokenSeq    uint64
+	captureGenSeq  uint64
 	pttWatchdog    *time.Timer
 	pttWatchdogSeq uint64
+	hfCancel       context.CancelFunc
+	idleCancel     context.CancelFunc
 
-	hfMu     sync.Mutex
-	hfFrames []tutor.AudioFrame
-	hfEpoch  uint64
+	hfMu             sync.Mutex
+	hfFrames         []tutor.AudioFrame
+	hfEpoch          uint64
+	sleepWake        *media.SleepWakeController
+	ledger           *tutor.SessionLedger
+	scheduler        *tutor.PoliteScheduler
+	decisionLog      *tutor.DecisionLogger
+	turnJudge        tutor.TurnJudge
+	utteranceSeq     atomic.Uint64
+	privacyPaused    atomic.Bool
+	lastActivityNano atomic.Int64
+	hfLoopWg         sync.WaitGroup
 }
 
 // DefaultProviderBuilder constructs the verified read-only provider (mock, qwen, gemini, openai, or custom).
@@ -208,6 +250,14 @@ func DefaultProviderBuilder(policy config.SessionPolicy, secrets config.SecretRe
 			return nil, config.ErrSecretStoreUnsupported
 		}
 		return openaiprov.NewProvider(openaiprov.Options{
+			Secrets: secrets,
+			Budget:  budget,
+		})
+	case config.ProviderDoubao:
+		if secrets == nil {
+			return nil, config.ErrSecretStoreUnsupported
+		}
+		return doubaoprov.NewProvider(doubaoprov.Options{
 			Secrets: secrets,
 			Budget:  budget,
 		})
@@ -404,31 +454,41 @@ func NewSessionCore(opts SessionCoreOptions) *SessionCore {
 	}
 	gateCfg := media.DefaultEchoGateConfig()
 	gateCfg.Route = toMediaRoute(cfg.Audio.OutputRoute)
+	gateCfg.PlaybackRef = opts.PlaybackRef
+	gateCfg.EnableExperimentalEchoFilter = cfg.Audio.EnableExperimentalEchoFilter
 	gate := media.NewEchoGate(initialEpoch, clk, gateCfg)
 
-	sc := &SessionCore{
-		cfgStore:    opts.ConfigStore,
-		onbStore:    opts.OnboardingStore,
-		secrets:     opts.Secrets,
-		observer:    opts.Observer,
-		mic:         opts.Mic,
-		audio:       opts.Audio,
-		clock:       clk,
-		echoGate:    gate,
-		permissions: opts.Permissions,
-		buildProv:   buildProv,
-		overlays:    overlays,
-		epochs:      epochs,
-		state:       sm,
-		exclHealth:  exclHealth,
-		logger:      logger,
-		hostOS:      hostOS,
-		markerOn:    opts.MarkerEnabled,
-		cb:          opts.Callbacks,
-		nowFn:       nowFn,
-		cfg:         cfg,
-		onboarding:  onb,
+	idleInterval := opts.IdleCheckInterval
+	if idleInterval <= 0 {
+		idleInterval = 5 * time.Second
 	}
+	sc := &SessionCore{
+		cfgStore:          opts.ConfigStore,
+		onbStore:          opts.OnboardingStore,
+		secrets:           opts.Secrets,
+		observer:          opts.Observer,
+		mic:               opts.Mic,
+		audio:             opts.Audio,
+		clock:             clk,
+		playbackRef:       opts.PlaybackRef,
+		echoGate:          gate,
+		permissions:       opts.Permissions,
+		buildProv:         buildProv,
+		overlays:          overlays,
+		epochs:            epochs,
+		state:             sm,
+		exclHealth:        exclHealth,
+		logger:            logger,
+		hostOS:            hostOS,
+		markerOn:          opts.MarkerEnabled,
+		cb:                opts.Callbacks,
+		nowFn:             nowFn,
+		idleCheckInterval: idleInterval,
+		cfg:               cfg,
+		onboarding:        onb,
+		decisionLog:       tutor.NewDecisionLogger(512, nowFn),
+	}
+	sc.lastActivityNano.Store(nowFn().UnixNano())
 	sc.applyRuntimePreferences(cfg)
 	sc.rebuildDecisionRouterLocked()
 	return sc
@@ -1160,6 +1220,57 @@ func (c *SessionCore) TestPlannerConnection(ctx context.Context, cfg config.Conf
 	return c.testPlannerConnection(ctx, cfg, config.SecretKeyPlannerAPIKey, draftKey, false)
 }
 
+// TestRoleEndpointConnection runs a strictly origin-bound, zero-redirect, cancellable connectivity
+// probe for optional roles (L2 Grounding / STT / TTS) using either an in-memory draft key or the
+// matching slot/origin-bound vendor key (v0.5.1 Batch 2.2).
+func (c *SessionCore) TestRoleEndpointConnection(
+	ctx context.Context,
+	slot config.SecretKey,
+	protocol config.CustomProtocol,
+	baseURL string,
+	draftSlot config.SecretKey,
+	draftKey []byte,
+	excludeDedicated bool,
+) (time.Duration, error) {
+	defer config.ZeroBytes(draftKey)
+	cleanURL, err := config.VerifyCustomHTTPEndpoint(baseURL)
+	if err != nil {
+		return 0, err
+	}
+	pr := &probeSecretReader{
+		base:    c.secrets,
+		overlay: make(map[config.SecretKey][]byte, 1),
+	}
+	defer pr.zero()
+	if excludeDedicated && slot != "" && (draftSlot != slot || len(draftKey) == 0) {
+		pr.blockedKey = slot
+	}
+	if len(draftKey) > 0 && draftSlot != "" {
+		pr.overlay[draftSlot] = bytes.Clone(draftKey)
+	}
+	var rawKey []byte
+	if localTok, ok := config.ResolveManagedLocalTokenForURL(cleanURL); ok {
+		rawKey = localTok
+	} else {
+		var fallbacks []config.SecretKey
+		if vf := config.VendorFallbackSecretKeyForURL(cleanURL); vf != "" && vf != slot {
+			fallbacks = append(fallbacks, vf)
+		}
+		k, _, kErr := config.ResolveSecretWithFallback(pr, slot, fallbacks...)
+		if kErr != nil && (!config.IsSecretMissing(kErr) || !config.IsLoopbackEndpoint(cleanURL)) {
+			return 0, kErr
+		}
+		rawKey = k
+	}
+	defer config.ZeroBytes(rawKey)
+	if protocol == "" {
+		protocol = config.CustomProtocolOpenAI
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	return customprov.ProbeConnection(probeCtx, protocol, cleanURL, "", rawKey)
+}
+
 func (c *SessionCore) testPlannerConnection(ctx context.Context, cfg config.Config, draftSlot config.SecretKey, draftKey []byte, excludeDedicated bool) (time.Duration, error) {
 	defer config.ZeroBytes(draftKey)
 
@@ -1326,7 +1437,10 @@ func (c *SessionCore) SaveConfig(newCfg config.Config) (reauthTriggered bool, di
 
 	c.applyRuntimePreferences(clean)
 	if oldRoute != clean.Audio.OutputRoute {
-		c.echoGate.SetRoute(toMediaRoute(clean.Audio.OutputRoute), c.epochs.Current())
+		c.opMu.Lock()
+		gate := c.echoGate
+		c.opMu.Unlock()
+		gate.SetRoute(toMediaRoute(clean.Audio.OutputRoute), c.epochs.Current())
 	}
 
 	if staleSandboxEngine != nil {
@@ -1717,9 +1831,58 @@ func (c *SessionCore) StartLiveSession(ctx context.Context) error {
 	c.activeEngine = eng
 	c.activePolicy = &pol
 	c.activeSandboxID = ""
-	c.echoGate.Reset(ep)
+	c.privacyPaused.Store(false)
+	c.lastActivityNano.Store(c.nowFn().UnixNano())
+	gateCfg := media.DefaultEchoGateConfig()
+	gateCfg.Route = toMediaRoute(cfg.Audio.OutputRoute)
+	gateCfg.PlaybackRef = c.playbackRef
+	gateCfg.EnableExperimentalEchoFilter = pol.EnableExperimentalEchoFilter()
+	c.echoGate = media.NewEchoGate(ep, c.clock, gateCfg)
+	swCfg := media.DefaultSleepWakeConfig()
+	swCfg.PreRollMillis = pol.PreRollMillis()
+	var activeJudge tutor.TurnJudge = heuristicTurnJudgeAdapter{}
+	if pol.EnableFastTurnJudge() {
+		if fj, fjErr := tutor.NewOpenAICompatTurnJudge(tutor.OpenAICompatTurnJudgeOptions{
+			Policy:  pol,
+			Secrets: secretReader,
+			Budget:  budget,
+			IsFresh: func(sessID string, checkEp, _, _ uint64) bool {
+				c.opMu.Lock()
+				curEng := c.activeEngine
+				curPol := c.activePolicy
+				c.opMu.Unlock()
+				if curEng == nil || curPol == nil {
+					return false
+				}
+				return curPol.SessionID() == sessID && curEng.CurrentEpoch() == checkEp && !c.isPrivacyPaused(curPol)
+			},
+			NowFn: c.nowFn,
+		}); fjErr == nil {
+			activeJudge = fj
+		}
+	}
+	c.hfMu.Lock()
+	c.sleepWake = media.NewSleepWakeController(swCfg)
+	c.ledger = tutor.NewSessionLedger(pol.SessionID(), ep, 256, c.nowFn)
+	c.scheduler = tutor.NewPoliteScheduler(pol.SessionID(), tutor.DefaultPoliteSchedulerConfig(), c.nowFn)
+	c.turnJudge = activeJudge
+	c.hfMu.Unlock()
 	c.resetHandsFreeBuffers(ep)
 	c.opMu.Unlock()
+
+	// Schedule automatic background idle power watcher (Tier 1 sleep + Tier 2 hard disconnect; Codex P1).
+	c.startIdlePowerWatcher(pol.SessionID())
+
+	// Production continuous Hands-Free streaming when opted in and mic supports streaming (Codex P1).
+	if pol.HandsFreeAllowed() && c.mic != nil {
+		if streamMic, ok := c.mic.(HandsFreeStreamHandle); ok {
+			if ch, sErr := streamMic.StartHandsFreeStream(pol.SessionID(), ep); sErr == nil {
+				if _, cErr := c.StartHandsFreeConsumer(context.Background(), ch); cErr != nil {
+					c.mic.Abort()
+				}
+			}
+		}
+	}
 
 	// Audit P0-8 & P1-8: Clear stale error banners on successful start (preserving non-fatal mic advisory
 	// if mic is enabled but ungranted), and illuminate blue sharing borders ONLY on authorized displays!
@@ -1835,6 +1998,19 @@ func (c *SessionCore) HandleDisplaysChanged(displays []tutor.OverlayGeometry) (d
 // SubmitTextTurn sends a user text prompt paired with either the active offline sandbox observation
 // or a live privacy-filtered physical screen observation.
 func (c *SessionCore) SubmitTextTurn(ctx context.Context, text string, overlayInset domain.Point) (string, error) {
+	return c.SubmitTextTurnWithCursor(ctx, text, overlayInset, domain.Point{}, nil)
+}
+
+// SubmitTextTurnWithCursor resolves whole-page overview vs pointer-anchored deictic intent
+// (preserving sensitive-control HitTest redaction) before submitting the user text turn
+// (v0.5.1 Batch 2.3).
+func (c *SessionCore) SubmitTextTurnWithCursor(
+	ctx context.Context,
+	text string,
+	overlayInset domain.Point,
+	cursorPt domain.Point,
+	elements []grounding.Element,
+) (string, error) {
 	c.opMu.Lock()
 	eng := c.activeEngine
 	pol := c.activePolicy
@@ -1843,6 +2019,11 @@ func (c *SessionCore) SubmitTextTurn(ctx context.Context, text string, overlayIn
 
 	if eng == nil || pol == nil {
 		return "", ErrSessionNotActive
+	}
+
+	effectiveText := text
+	if deictic := grounding.ResolveDeicticReference(text, cursorPt, elements); deictic.EnrichedPrompt != "" {
+		effectiveText = deictic.EnrichedPrompt
 	}
 
 	if sandboxID != "" {
@@ -1858,7 +2039,7 @@ func (c *SessionCore) SubmitTextTurn(ctx context.Context, text string, overlayIn
 			return "", err
 		}
 		turnID, err := eng.SubmitTurn(ctx, tutor.TurnRequest{
-			Text:              text,
+			Text:              effectiveText,
 			Observation:       &obs,
 			ObservationSource: tutor.SourceOfflineSandbox,
 		})
@@ -1880,7 +2061,7 @@ func (c *SessionCore) SubmitTextTurn(ctx context.Context, text string, overlayIn
 		src = tutor.SourcePhysicalCapture
 	}
 	turnID, err := eng.SubmitTurn(ctx, tutor.TurnRequest{
-		Text:              text,
+		Text:              effectiveText,
 		Observation:       obsPtr,
 		ObservationSource: src,
 	})
@@ -1907,6 +2088,7 @@ func (c *SessionCore) capturePhysicalForTurn(ctx context.Context, pol config.Ses
 	req.Epoch = eng.CurrentEpoch()
 	out, err := c.observer.CaptureDetailed(ctx, req)
 	if errors.Is(err, privacy.ErrCaptureBlockedSensitive) {
+		c.SetPrivacyPaused(true)
 		c.AbortPTT(PTTSourceAny, 0, false)
 		eng.SafetyStop(control.StopSourceSensitiveWindow, "sensitive window blocked capture")
 		c.emitIssue(control.NewIssue(control.IssueSensitiveWindowPaused))
@@ -1955,7 +2137,7 @@ func (c *SessionCore) capturePhysicalForTurn(ctx context.Context, pol config.Ses
 // and lease exclusivity) BEFORE opening microphone hardware (Pi P1-1, P1-2, ZCode P1-2).
 // For PTTSourceGlobalToggle, freezes MaxTogglePTTDurationSec and arms an abort-only watchdog.
 func (c *SessionCore) BeginPTT(source PTTSource) (uint64, error) {
-	if source != PTTSourceLiveBar && source != PTTSourceGlobalToggle {
+	if source != PTTSourceLiveBar && source != PTTSourceGlobalToggle && source != PTTSourceQuickInput && source != PTTSourceSettings {
 		return 0, fmt.Errorf("session: invalid PTT source %q", source)
 	}
 
@@ -2037,18 +2219,22 @@ func (c *SessionCore) BeginPTT(source PTTSource) (uint64, error) {
 		return 0, ErrPTTLeaseConflict
 	}
 	c.pttTokenSeq++
+	c.captureGenSeq++
 	token := c.pttTokenSeq
 	lease := PTTLease{
 		Active:      true,
 		Source:      source,
+		Mode:        MicModePTT,
 		SessionID:   sid,
 		Epoch:       ep,
+		CaptureGen:  c.captureGenSeq,
 		Token:       token,
 		MaxDuration: frozenMaxDur,
 		StartedAt:   c.nowFn(),
 	}
 	c.pttLease = lease
 	c.pttMu.Unlock()
+	c.lastActivityNano.Store(c.nowFn().UnixNano())
 
 	if c.mic != nil {
 		if err := c.mic.Start(sid, ep); err != nil {
@@ -2061,6 +2247,8 @@ func (c *SessionCore) BeginPTT(source PTTSource) (uint64, error) {
 			return 0, err
 		}
 	}
+	// Notify mute-hint-capable realtime providers (e.g. Doubao V3) that user mic is live (Codex P1).
+	eng.SetMicMutedHint(context.Background(), false)
 
 	// Codex P1-2: Re-verify lease ownership under pttMu AFTER c.mic.Start returns; if StopSession
 	// or AbortPTT revoked this lease while audio hardware was opening, abort hardware cleanly and
@@ -2108,6 +2296,12 @@ func (c *SessionCore) onToggleWatchdogExpired(token uint64, wSeq uint64) {
 
 	if c.mic != nil {
 		c.mic.Abort()
+	}
+	c.opMu.Lock()
+	engForMute := c.activeEngine
+	c.opMu.Unlock()
+	if engForMute != nil {
+		engForMute.SetMicMutedHint(context.Background(), true)
 	}
 	c.state.SetMedia(control.MediaMuted)
 	if c.cb.OnPTTChanged != nil {
@@ -2197,8 +2391,11 @@ func (c *SessionCore) CommitPTT(ctx context.Context, source PTTSource, token uin
 	})
 	if err != nil {
 		c.emitIssue(control.ClassifyError(err))
+		eng.SetMicMutedHint(context.Background(), true)
 		return "", false, err
 	}
+	// Mic is idle again between PTT turns; send mute hint so Doubao V3 never hits 52000042 (Codex P1).
+	eng.SetMicMutedHint(context.Background(), true)
 	return turnID, true, nil
 }
 
@@ -2226,10 +2423,23 @@ func (c *SessionCore) AbortPTT(source PTTSource, token uint64, isWatchdogTimeout
 		c.pttWatchdog.Stop()
 		c.pttWatchdog = nil
 	}
+	hfCancel := c.hfCancel
+	if owner == PTTSourceHandsFree || source == PTTSourceAny {
+		c.hfCancel = nil
+	}
 	c.pttMu.Unlock()
 
+	if hfCancel != nil && (owner == PTTSourceHandsFree || source == PTTSourceAny) {
+		hfCancel()
+	}
 	if c.mic != nil {
 		c.mic.Abort()
+	}
+	c.opMu.Lock()
+	engForMute := c.activeEngine
+	c.opMu.Unlock()
+	if engForMute != nil && owner != PTTSourceHandsFree {
+		engForMute.SetMicMutedHint(context.Background(), true)
 	}
 	c.state.SetMedia(control.MediaMuted)
 	if c.cb.OnPTTChanged != nil {
@@ -2241,10 +2451,346 @@ func (c *SessionCore) AbortPTT(source PTTSource, token uint64, isWatchdogTimeout
 	return true
 }
 
-// FeedHandsFreeFrame feeds one 20ms PCM16LE mic frame through EchoGate + EnergyVAD when
-// optional hands-free mode is explicitly enabled in the frozen SessionPolicy (Pi P2-8):
+// AbortMicIfOwnedBy aborts active microphone capture ONLY when the active lease belongs to owner
+// (or owner == PTTSourceAny). Closing Settings or QuickInput calls this with its own PTTSource so
+// an active LiveBar or GlobalToggle voice capture is never disrupted (v0.5.1 Batch 2.5).
+func (c *SessionCore) AbortMicIfOwnedBy(owner PTTSource) bool {
+	if owner == PTTSourceNone {
+		return false
+	}
+	return c.AbortPTT(owner, 0, false)
+}
+
+// SetPrivacyPaused updates the authoritative SessionCore privacy-pause state (bound to sensitive
+// window blocks or user privacy shield), clearing owned mutable voice buffers fail-closed (Codex P0-1).
+func (c *SessionCore) SetPrivacyPaused(paused bool) {
+	c.privacyPaused.Store(paused)
+	if paused {
+		c.opMu.Lock()
+		pol := c.activePolicy
+		eng := c.activeEngine
+		c.opMu.Unlock()
+		c.hfMu.Lock()
+		for i := range c.hfFrames {
+			clear(c.hfFrames[i].PCM16)
+		}
+		c.hfFrames = nil
+		if c.sleepWake != nil {
+			c.sleepWake.Clear()
+		}
+		if c.ledger != nil && pol != nil && eng != nil {
+			c.ledger.Record(pol.SessionID(), eng.CurrentEpoch(), tutor.LedgerPrivacyPaused, "", "privacy_pause", 0, 1)
+		}
+		c.hfMu.Unlock()
+	}
+}
+
+// isPrivacyPaused evaluates the authoritative privacy-shield state from SessionCore's
+// explicit privacyPaused flag and ExclusionHealthMachine (when screen sharing is active).
+func (c *SessionCore) isPrivacyPaused(pol *config.SessionPolicy) bool {
+	if c.privacyPaused.Load() {
+		return true
+	}
+	if pol != nil && pol.ScreenSharingAllowed() && c.exclHealth != nil && c.exclHealth.Snapshot().State == privacy.HealthBlocked {
+		return true
+	}
+	return false
+}
+
+// StartHandsFreeConsumer binds a unified PTTSourceHandsFree MicLease (mutually exclusive with PTT/Settings)
+// and launches the production continuous frame consumer goroutine (Codex v3 P0-1). The goroutine
+// checks lease CaptureGen, active session/epoch, privacy pause, SleepWakeController, and EchoGate on
+// every frame, and exits immediately when the lease is revoked by StopSession/SafetyStop/OnCutInputs.
+func (c *SessionCore) StartHandsFreeConsumer(ctx context.Context, frames <-chan tutor.AudioFrame) (uint64, error) {
+	if frames == nil {
+		return 0, errors.New("session: nil hands-free frame channel")
+	}
+	c.opMu.Lock()
+	eng := c.activeEngine
+	pol := c.activePolicy
+	trans := c.transitioning
+	c.opMu.Unlock()
+
+	if trans || eng == nil || pol == nil || !pol.HandsFreeAllowed() {
+		return 0, ErrPTTBlockedSafety
+	}
+	if c.isPrivacyPaused(pol) {
+		return 0, ErrPTTBlockedSafety
+	}
+	if !c.queryPermissions().MicGranted() {
+		return 0, ErrPTTBlockedSafety
+	}
+
+	ep := eng.CurrentEpoch()
+	sid := pol.SessionID()
+	loopCtx, loopCancel := context.WithCancel(ctx)
+
+	c.pttMu.Lock()
+	if c.pttLease.Active {
+		c.pttMu.Unlock()
+		loopCancel()
+		return 0, ErrPTTLeaseConflict
+	}
+	c.pttTokenSeq++
+	c.captureGenSeq++
+	gen := c.captureGenSeq
+	c.pttLease = PTTLease{
+		Active:     true,
+		Source:     PTTSourceHandsFree,
+		Mode:       MicModeHandsFreeAwake,
+		SessionID:  sid,
+		Epoch:      ep,
+		CaptureGen: gen,
+		Token:      c.pttTokenSeq,
+		StartedAt:  c.nowFn(),
+	}
+	c.hfCancel = loopCancel
+	c.pttMu.Unlock()
+
+	c.hfLoopWg.Add(1)
+	go func(captureGen uint64, sessionID string) {
+		defer c.hfLoopWg.Done()
+		defer func() {
+			c.pttMu.Lock()
+			if c.pttLease.Active && c.pttLease.Source == PTTSourceHandsFree && c.pttLease.CaptureGen == captureGen {
+				c.pttLease = PTTLease{}
+				c.hfCancel = nil
+			}
+			c.pttMu.Unlock()
+		}()
+		for {
+			select {
+			case <-loopCtx.Done():
+				return
+			case fr, ok := <-frames:
+				if !ok {
+					return
+				}
+				c.pttMu.Lock()
+				leaseOK := c.pttLease.Active && c.pttLease.Source == PTTSourceHandsFree && c.pttLease.CaptureGen == captureGen && c.pttLease.SessionID == sessionID
+				c.pttMu.Unlock()
+				if !leaseOK {
+					return
+				}
+				if fr.SessionID != "" && fr.SessionID != sessionID {
+					continue
+				}
+				c.opMu.Lock()
+				curEng := c.activeEngine
+				c.opMu.Unlock()
+				if curEng == nil {
+					return
+				}
+				frameEpoch := fr.Epoch
+				if frameEpoch == 0 {
+					frameEpoch = curEng.CurrentEpoch()
+				}
+				_, _, _ = c.FeedHandsFreeFrame(loopCtx, frameEpoch, fr.PCM16)
+			}
+		}
+	}(gen, sid)
+	return gen, nil
+}
+
+type heuristicTurnJudgeAdapter struct{}
+
+func (heuristicTurnJudgeAdapter) Evaluate(_ context.Context, tc tutor.TurnContext) tutor.TurnDecision {
+	return (tutor.HeuristicTurnJudge{}).Evaluate(tc)
+}
+
+// startIdlePowerWatcher launches a lightweight background ticker that evaluates CheckIdlePowerState
+// for sessionID until revoked by StopSession / SafetyStop / Close (v0.5.1 Codex P1).
+func (c *SessionCore) startIdlePowerWatcher(sessionID string) {
+	c.pttMu.Lock()
+	if c.idleCancel != nil {
+		c.idleCancel()
+		c.idleCancel = nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	c.idleCancel = cancel
+	interval := c.idleCheckInterval
+	c.pttMu.Unlock()
+
+	if interval <= 0 {
+		interval = 5 * time.Second
+	}
+	c.hfLoopWg.Add(1)
+	go func() {
+		defer c.hfLoopWg.Done()
+		tk := time.NewTicker(interval)
+		defer tk.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tk.C:
+				c.opMu.Lock()
+				pol := c.activePolicy
+				c.opMu.Unlock()
+				if pol == nil || pol.SessionID() != sessionID {
+					return
+				}
+				_, timedOut := c.CheckIdlePowerState(c.nowFn())
+				if timedOut {
+					return
+				}
+			}
+		}
+	}()
+}
+
+// CheckIdlePowerState evaluates two-tier idle token protection for the active session (v0.5.1 Batch 4.1):
+//   - Tier 1 (IdleSleepSeconds): transitions SleepWakeController -> VoiceSleeping (local wake only, zero cloud calls).
+//   - Tier 2 (IdleTimeoutMinutes): triggers authoritative StopSession(StopSourceIdleTimeout) to end billing.
+func (c *SessionCore) CheckIdlePowerState(now time.Time) (enteredSleep bool, timedOut bool) {
+	if now.IsZero() {
+		now = c.nowFn()
+	}
+	c.opMu.Lock()
+	eng := c.activeEngine
+	pol := c.activePolicy
+	c.opMu.Unlock()
+	if eng == nil || pol == nil {
+		return false, false
+	}
+	if eng.Phase() != control.SessionPhaseActive && eng.Phase() != control.SessionPhasePaused {
+		return false, false
+	}
+	lastAct := time.Unix(0, c.lastActivityNano.Load())
+	idleDur := now.Sub(lastAct)
+	if idleDur < 0 {
+		return false, false
+	}
+
+	// Tier 2 hard idle disconnect timeout takes precedence.
+	if hardMins := pol.IdleTimeoutMinutes(); hardMins > 0 && idleDur >= time.Duration(hardMins)*time.Minute {
+		c.StopSession(control.StopSourceIdleTimeout, "session idle timeout")
+		return false, true
+	}
+
+	// Tier 1 soft voice sleep (only when idle >= IdleSleepSeconds and not currently playing audio).
+	if sleepSecs := pol.IdleSleepSeconds(); sleepSecs > 0 && idleDur >= time.Duration(sleepSecs)*time.Second {
+		if c.clock != nil && c.clock.IsEchoSuppressed() {
+			return false, false
+		}
+		c.hfMu.Lock()
+		sw := c.sleepWake
+		led := c.ledger
+		c.hfMu.Unlock()
+		if sw != nil && sw.EnterSleep(now) {
+			c.pttMu.Lock()
+			if c.pttLease.Active && c.pttLease.Source == PTTSourceHandsFree {
+				c.pttLease.Mode = MicModeHandsFreeSleeping
+			}
+			c.pttMu.Unlock()
+			c.resetHandsFreeBuffers(eng.CurrentEpoch())
+			eng.SetMicMutedHint(context.Background(), true)
+			if led != nil {
+				led.Record(pol.SessionID(), eng.CurrentEpoch(), tutor.LedgerVoiceSleep, "", "idle_sleep", idleDur.Milliseconds(), 1)
+			}
+			return true, false
+		}
+	}
+	return false, false
+}
+
+// VoicePowerState returns the current SleepWakeController state (VoiceAwake if no live session).
+func (c *SessionCore) VoicePowerState() media.VoicePowerState {
+	c.hfMu.Lock()
+	sw := c.sleepWake
+	c.hfMu.Unlock()
+	if sw == nil {
+		return media.VoiceAwake
+	}
+	return sw.State()
+}
+
+// SessionLedgerSnapshot returns the strictly typed, zero-free-text SessionLedger snapshot.
+func (c *SessionCore) SessionLedgerSnapshot() tutor.LedgerSnapshot {
+	c.hfMu.Lock()
+	led := c.ledger
+	c.hfMu.Unlock()
+	if led == nil {
+		return tutor.LedgerSnapshot{}
+	}
+	return led.Snapshot()
+}
+
+// PoliteScheduler returns the active session's independent pending-task PoliteScheduler (or nil).
+func (c *SessionCore) PoliteScheduler() *tutor.PoliteScheduler {
+	c.hfMu.Lock()
+	sched := c.scheduler
+	c.hfMu.Unlock()
+	return sched
+}
+
+// DecisionLogger returns SessionCore's opt-in (default OFF) redacted decision logger.
+func (c *SessionCore) DecisionLogger() *tutor.DecisionLogger {
+	return c.decisionLog
+}
+
+// revokeAllVoicePipelinesSync synchronously invalidates ALL active mic leases (PTT or HandsFree),
+// stops the HandsFree consumer context, and wipes owned mutable PCM buffers + session ledger/scheduler
+// on terminal StopSession / TutorEngine SafetyStop (Codex v3 P0-1). Never acquires c.opMu.
+func (c *SessionCore) revokeAllVoicePipelinesSync() {
+	c.pttMu.Lock()
+	owner := c.pttLease.Source
+	hadLease := c.pttLease.Active
+	c.pttLease = PTTLease{}
+	c.captureGenSeq++
+	if c.pttWatchdog != nil {
+		c.pttWatchdog.Stop()
+		c.pttWatchdog = nil
+	}
+	hfCancel := c.hfCancel
+	c.hfCancel = nil
+	idleCancel := c.idleCancel
+	c.idleCancel = nil
+	c.pttMu.Unlock()
+
+	if idleCancel != nil {
+		idleCancel()
+	}
+	if hfCancel != nil {
+		hfCancel()
+	}
+	if c.mic != nil && hadLease {
+		c.mic.Abort()
+	}
+
+	c.hfMu.Lock()
+	for i := range c.hfFrames {
+		clear(c.hfFrames[i].PCM16)
+	}
+	c.hfFrames = nil
+	if c.sleepWake != nil {
+		c.sleepWake.Clear()
+	}
+	if c.scheduler != nil {
+		c.scheduler.OnSessionEnded()
+	}
+	if c.ledger != nil {
+		c.ledger.Clear()
+	}
+	c.hfMu.Unlock()
+
+	if hadLease {
+		c.state.SetMedia(control.MediaMuted)
+		if c.cb.OnPTTChanged != nil {
+			c.cb.OnPTTChanged(false, owner)
+		}
+	}
+}
+
+// FeedHandsFreeFrame feeds one 20ms PCM16LE mic frame through Privacy gate + SleepWakeController +
+// single-lock EchoGate + EnergyVAD when optional hands-free mode is explicitly enabled in the frozen
+// SessionPolicy (Pi P2-8, v0.5.1 Batch 4.1 & 4.2):
+//   - Fail-closed drops frames & clears buffers while privacyPaused or ExclusionHealth is blocked.
+//   - While VoiceSleeping/VoiceSleepDisconnected, runs pure local wake confirmation with pre-roll
+//     merging (zero cloud calls on short noise bursts, zero duplicate/dropped leading frames).
 //   - Suppresses acoustic speaker echo during playback + unified 180ms tail unless BargeInOverride fires.
-//   - Triggers InterruptReply on high-energy BargeInOverride during playback.
+//   - On BargeInOverride, calls InterruptReply, verifies fresh legal rep.NewEpoch, and carries the
+//     triggering near-end frame cleanly into the new epoch (Codex P1-4).
 //   - Buffers active utterance frames with bound SessionID+Epoch and submits on VADSpeechEnded.
 //   - Strictly aborts and emits IssueTogglePTTTimeout on VADMaxDurationHit (never auto-commits).
 func (c *SessionCore) FeedHandsFreeFrame(ctx context.Context, epoch uint64, pcm16 []byte) (media.EchoGateDecision, string, error) {
@@ -2253,6 +2799,7 @@ func (c *SessionCore) FeedHandsFreeFrame(ctx context.Context, epoch uint64, pcm1
 	pol := c.activePolicy
 	trans := c.transitioning
 	sandbox := c.activeSandboxID
+	gate := c.echoGate
 	c.opMu.Unlock()
 
 	if trans || eng == nil || pol == nil || !pol.HandsFreeAllowed() || epoch == 0 || eng.CurrentEpoch() != epoch {
@@ -2261,31 +2808,106 @@ func (c *SessionCore) FeedHandsFreeFrame(ctx context.Context, epoch uint64, pcm1
 	if eng.Phase() == control.SessionPhaseStopped || eng.Phase() == control.SessionPhaseStoppedForSafety {
 		return media.EchoGateDecision{Suppressed: true}, "", nil
 	}
+	if c.isPrivacyPaused(pol) {
+		return media.EchoGateDecision{Suppressed: true}, "", nil
+	}
 
-	dec := c.echoGate.ProcessFrame(epoch, pcm16)
+	// Tier-1 SleepWakeController local pre-roll & wake confirmation (zero network calls while sleeping).
+	c.hfMu.Lock()
+	sw := c.sleepWake
+	led := c.ledger
+	sched := c.scheduler
+	c.hfMu.Unlock()
+
+	var wakeMerged []media.PreRollFrame
+	if sw != nil && sw.State() != media.VoiceAwake {
+		wakeAct := sw.Feed(pcm16, c.nowFn())
+		if !wakeAct.WokeUp {
+			return media.EchoGateDecision{Suppressed: true}, "", nil
+		}
+		wakeMerged = wakeAct.MergedFrames
+		c.lastActivityNano.Store(c.nowFn().UnixNano())
+		c.pttMu.Lock()
+		if c.pttLease.Active && c.pttLease.Source == PTTSourceHandsFree {
+			c.pttLease.Mode = MicModeHandsFreeAwake
+		}
+		c.pttMu.Unlock()
+		eng.SetMicMutedHint(context.Background(), false)
+		if led != nil {
+			code := "wake_local"
+			if wakeAct.NeedsReconnect {
+				code = "wake_reconnect"
+			}
+			led.Record(pol.SessionID(), epoch, tutor.LedgerVoiceWake, "", code, 0, len(wakeMerged))
+		}
+		if sched != nil {
+			sched.OnUserEngaged()
+		}
+	}
+
+	dec := gate.ProcessFrame(epoch, pcm16)
 	if dec.Suppressed {
 		return dec, "", nil
 	}
 
+	framePCM := dec.FilteredPCM16
+	if len(framePCM) == 0 {
+		framePCM = pcm16
+	}
+
 	if dec.BargeInOverride {
+		// Codex P1-4: Interrupt reply first, obtain fresh legal rep.NewEpoch, verify session still
+		// active & non-paused, and carry the triggering near-end frame into the new epoch!
 		rep := c.InterruptReply(control.StopSourceNewPTT, "hands-free high-energy barge-in")
-		epoch = rep.NewEpoch
-		c.resetHandsFreeBuffers(epoch)
+		newEpoch := rep.NewEpoch
+		c.opMu.Lock()
+		stillEng := c.activeEngine
+		stillPol := c.activePolicy
+		c.opMu.Unlock()
+		if stillEng != nil && stillPol != nil && !c.isPrivacyPaused(stillPol) && newEpoch > 0 {
+			c.lastActivityNano.Store(c.nowFn().UnixNano())
+			c.hfMu.Lock()
+			c.hfEpoch = newEpoch
+			c.hfFrames = []tutor.AudioFrame{{
+				SessionID: stillPol.SessionID(),
+				Epoch:     newEpoch,
+				PCM16:     slices.Clone(framePCM),
+			}}
+			if c.ledger != nil {
+				c.ledger.Record(stillPol.SessionID(), newEpoch, tutor.LedgerTurnInterrupted, "", "interrupted", 0, 1)
+			}
+			c.hfMu.Unlock()
+		}
 		return dec, "", nil
 	}
 
 	switch dec.VAD.Transition {
 	case media.VADSpeechStarted, media.VADSpeechContinuing:
+		c.lastActivityNano.Store(c.nowFn().UnixNano())
+		if sched != nil {
+			sched.OnUserEngaged()
+		}
 		c.hfMu.Lock()
 		if c.hfEpoch != epoch {
 			c.hfEpoch = epoch
 			c.hfFrames = nil
 		}
-		if len(c.hfFrames) < 6000 {
+		// Prepend strictly ascending pre-roll + wake frames on exact wake transition (zero duplicates).
+		for _, wf := range wakeMerged {
+			if len(c.hfFrames) < 6000 {
+				c.hfFrames = append(c.hfFrames, tutor.AudioFrame{
+					SessionID: pol.SessionID(),
+					Epoch:     epoch,
+					PCM16:     slices.Clone(wf.PCM16),
+				})
+			}
+			clear(wf.PCM16)
+		}
+		if len(wakeMerged) == 0 && len(c.hfFrames) < 6000 {
 			c.hfFrames = append(c.hfFrames, tutor.AudioFrame{
 				SessionID: pol.SessionID(),
 				Epoch:     epoch,
-				PCM16:     slices.Clone(pcm16),
+				PCM16:     slices.Clone(framePCM),
 			})
 		}
 		c.hfMu.Unlock()
@@ -2301,6 +2923,7 @@ func (c *SessionCore) FeedHandsFreeFrame(ctx context.Context, epoch uint64, pcm1
 		return dec, "", ErrPTTBlockedSafety
 
 	case media.VADSpeechEnded:
+		c.lastActivityNano.Store(c.nowFn().UnixNano())
 		c.hfMu.Lock()
 		frames := slices.Clone(c.hfFrames)
 		c.hfFrames = nil
@@ -2327,13 +2950,37 @@ func (c *SessionCore) FeedHandsFreeFrame(ctx context.Context, epoch uint64, pcm1
 			c.emitIssue(control.ClassifyError(err))
 			return dec, "", err
 		}
+		if led != nil {
+			led.Record(pol.SessionID(), epoch, tutor.LedgerTurnSubmitted, "", "ok", 0, len(frames))
+		}
 		return dec, turnID, nil
+	}
+	if len(wakeMerged) > 0 {
+		c.hfMu.Lock()
+		if c.hfEpoch != epoch {
+			c.hfEpoch = epoch
+			c.hfFrames = nil
+		}
+		for _, wf := range wakeMerged {
+			if len(c.hfFrames) < 6000 {
+				c.hfFrames = append(c.hfFrames, tutor.AudioFrame{
+					SessionID: pol.SessionID(),
+					Epoch:     epoch,
+					PCM16:     slices.Clone(wf.PCM16),
+				})
+			}
+			clear(wf.PCM16)
+		}
+		c.hfMu.Unlock()
 	}
 	return dec, "", nil
 }
 
 func (c *SessionCore) resetHandsFreeBuffers(newEpoch uint64) {
 	c.hfMu.Lock()
+	for i := range c.hfFrames {
+		clear(c.hfFrames[i].PCM16)
+	}
 	c.hfEpoch = newEpoch
 	c.hfFrames = nil
 	c.hfMu.Unlock()
@@ -2342,34 +2989,46 @@ func (c *SessionCore) resetHandsFreeBuffers(newEpoch uint64) {
 // InterruptReply pauses the current model response (mutes TTS, clears overlays, bumps epoch)
 // while keeping the active session alive for the next user turn.
 func (c *SessionCore) InterruptReply(source control.StopSource, detail string) control.StopReport {
-	c.AbortPTT(PTTSourceAny, 0, false)
+	c.AbortPTT(PTTSourceLiveBar, 0, false)
+	c.AbortPTT(PTTSourceGlobalToggle, 0, false)
+	c.AbortPTT(PTTSourceQuickInput, 0, false)
+	c.AbortPTT(PTTSourceSettings, 0, false)
 	c.opMu.Lock()
 	eng := c.activeEngine
+	gate := c.echoGate
 	c.opMu.Unlock()
+
+	c.hfMu.Lock()
+	sched := c.scheduler
+	c.hfMu.Unlock()
+	if sched != nil {
+		sched.OnInterruptReply()
+	}
 
 	if eng != nil {
 		rep := eng.InterruptReply(source, detail)
-		c.echoGate.Reset(rep.NewEpoch)
+		gate.Reset(rep.NewEpoch)
 		c.resetHandsFreeBuffers(rep.NewEpoch)
 		c.notifyPhase(rep.ResultPhase, rep.NewEpoch)
 		return rep
 	}
 	ep := c.epochs.Revoke(domain.RevokeEscPause, detail).NewEpoch
 	c.overlays.ClearAll(ep)
-	c.echoGate.Reset(ep)
+	gate.Reset(ep)
 	c.resetHandsFreeBuffers(ep)
 	c.notifyPhase(control.SessionPhasePaused, ep)
 	return control.StopReport{NewEpoch: ep, Source: source, Mode: control.StopModeInterruptReply, ResultPhase: control.SessionPhasePaused}
 }
 
-// StopSession terminates the active session completely (EndSession): synchronously cuts PTT,
+// StopSession terminates the active session completely (EndSession): synchronously cuts PTT/HandsFree,
 // mutes audio, clears overlays, and revokes epoch (<1ms), then closes the network provider
 // asynchronously so the UI main thread never freezes (Pi P2-3).
 func (c *SessionCore) StopSession(source control.StopSource, detail string) control.StopReport {
 	c.overlays.SetSharingActive(false)
-	c.AbortPTT(PTTSourceAny, 0, false)
+	c.revokeAllVoicePipelinesSync()
 	c.opMu.Lock()
 	eng := c.activeEngine
+	gate := c.echoGate
 	c.activeEngine = nil
 	c.activePolicy = nil
 	c.activeSandboxID = ""
@@ -2384,7 +3043,7 @@ func (c *SessionCore) StopSession(source control.StopSource, detail string) cont
 		c.overlays.ClearAll(ep)
 		rep = control.StopReport{NewEpoch: ep, Source: source, Mode: control.StopModeEndSession, ResultPhase: control.SessionPhaseStopped}
 	}
-	c.echoGate.Reset(rep.NewEpoch)
+	gate.Reset(rep.NewEpoch)
 	c.resetHandsFreeBuffers(rep.NewEpoch)
 	c.notifyPhase(rep.ResultPhase, rep.NewEpoch)
 	return rep
@@ -2423,7 +3082,8 @@ func (c *SessionCore) VerifySandbox(sandboxID string, overlayInset domain.Point)
 // Close shuts down any active TutorEngine, pending async closes, microphone, observer, and audio sink cleanly (Pi P2-4).
 func (c *SessionCore) Close() {
 	c.overlays.SetSharingActive(false)
-	c.AbortPTT(PTTSourceAny, 0, false)
+	c.revokeAllVoicePipelinesSync()
+	c.hfLoopWg.Wait()
 
 	c.opMu.Lock()
 	if c.closed {
@@ -2459,11 +3119,64 @@ func (c *SessionCore) buildEngineCallbacks(sandboxID string) tutor.Callbacks {
 			}
 		},
 		OnTranscriptDone: func(ep uint64, turnID, full string) {
+			c.lastActivityNano.Store(c.nowFn().UnixNano())
 			if c.cb.OnTranscriptDone != nil {
 				c.cb.OnTranscriptDone(ep, turnID, full)
 			}
 		},
+		OnUserTranscript: func(ep uint64, turnID, text string) {
+			c.lastActivityNano.Store(c.nowFn().UnixNano())
+			c.opMu.Lock()
+			pol := c.activePolicy
+			c.opMu.Unlock()
+			c.hfMu.Lock()
+			sched := c.scheduler
+			judge := c.turnJudge
+			sw := c.sleepWake
+			c.hfMu.Unlock()
+			if sched != nil {
+				sched.OnUserEngaged()
+			}
+			if judge != nil && pol != nil && strings.TrimSpace(text) != "" {
+				moment := tutor.MomentUserSpeaking
+				switch {
+				case c.isPrivacyPaused(pol):
+					moment = tutor.MomentPausedPrivacy
+				case sw != nil && sw.State() != media.VoiceAwake:
+					moment = tutor.MomentSleeping
+				case c.clock != nil && c.clock.IsEchoSuppressed():
+					moment = tutor.MomentBothSpeaking
+				}
+				tc := tutor.TurnContext{
+					SessionID:       pol.SessionID(),
+					Epoch:           ep,
+					UtteranceSeq:    c.utteranceSeq.Add(1),
+					SnapshotVersion: 1,
+					Moment:          moment,
+					TranscriptCap:   realtime.UserTranscriptStreamingPartial,
+					TurnStyle:       pol.TurnStyle(),
+					UserText:        tutor.TruncateTurnExcerpt(text, 256),
+				}
+				dec := judge.Evaluate(context.Background(), tc)
+				if c.decisionLog != nil {
+					c.decisionLog.Record(tc, dec)
+				}
+				if dec.Action == tutor.TurnInterruptAssistant && moment == tutor.MomentBothSpeaking {
+					c.InterruptReply(control.StopSourceNewPTT, "turn_judge_overlap_interrupt")
+				}
+			}
+		},
 		OnTurnComplete: func(ep uint64, turnID string) {
+			c.lastActivityNano.Store(c.nowFn().UnixNano())
+			c.opMu.Lock()
+			pol := c.activePolicy
+			c.opMu.Unlock()
+			c.hfMu.Lock()
+			led := c.ledger
+			c.hfMu.Unlock()
+			if led != nil && pol != nil {
+				led.Record(pol.SessionID(), ep, tutor.LedgerTurnCompleted, "", "ok", 0, 1)
+			}
 			if sandboxID != "" {
 				var inset domain.Point
 				if spec, ok := tutor.SandboxByID(sandboxID); ok {
@@ -2472,6 +3185,20 @@ func (c *SessionCore) buildEngineCallbacks(sandboxID string) tutor.Callbacks {
 					}
 				}
 				c.VerifySandbox(sandboxID, inset)
+			}
+		},
+		OnCutInputs: func(mode control.StopMode, _ control.SessionPhase) {
+			// Codex v3 P0-1: TutorEngine internal SafetyStop / EndSession synchronously revokes
+			// any active MicLease (PTT or HandsFree) and wipes owned buffers before async close!
+			if mode == control.StopModeEndSession || mode == control.StopModeSafetyPause {
+				c.revokeAllVoicePipelinesSync()
+			} else if mode == control.StopModeInterruptReply {
+				c.hfMu.Lock()
+				sched := c.scheduler
+				c.hfMu.Unlock()
+				if sched != nil {
+					sched.OnInterruptReply()
+				}
 			}
 		},
 		OnWarning: func(code, _ string) {

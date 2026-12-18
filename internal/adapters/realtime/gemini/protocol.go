@@ -213,6 +213,7 @@ type setupPayload struct {
 	SystemInstruction        setupSystemInstruction    `json:"systemInstruction"`
 	Tools                    []setupToolContainer      `json:"tools"`
 	RealtimeInputConfig      setupRealtimeInputConfig  `json:"realtimeInputConfig"`
+	InputAudioTranscription  map[string]any            `json:"inputAudioTranscription"`
 	OutputAudioTranscription map[string]any            `json:"outputAudioTranscription"`
 	ContextWindowCompression *setupContextCompression  `json:"contextWindowCompression,omitempty"`
 	SessionResumption        setupSessionResumptionCfg `json:"sessionResumption"`
@@ -323,6 +324,7 @@ func buildSetupPayload(model, voice, instructions, resumeHandle string, maxOutpu
 			AutomaticActivityDetection: setupAutoActivityDetection{Disabled: true},
 			ActivityHandling:           "START_OF_ACTIVITY_INTERRUPTS",
 		},
+		InputAudioTranscription:  map[string]any{},
 		OutputAudioTranscription: map[string]any{},
 		ContextWindowCompression: &setupContextCompression{
 			TriggerTokens: triggerTokens,
@@ -515,6 +517,7 @@ type serverMessage struct {
 
 type serverContentPayload struct {
 	ModelTurn           *serverModelTurn     `json:"modelTurn,omitempty"`
+	InputTranscription  *serverTranscription `json:"inputTranscription,omitempty"`
 	OutputTranscription *serverTranscription `json:"outputTranscription,omitempty"`
 	TurnComplete        bool                 `json:"turnComplete,omitempty"`
 	GenerationComplete  bool                 `json:"generationComplete,omitempty"`

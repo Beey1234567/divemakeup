@@ -45,6 +45,12 @@ func normalizeClassicEndpoint(rawURL string, protocol config.CustomProtocol) str
 		}
 		return trimmed + "/messages"
 	}
+	if protocol == config.CustomProtocolOpenAIResponses {
+		if strings.HasSuffix(lower, "/responses") {
+			return trimmed
+		}
+		return trimmed + "/responses"
+	}
 	if strings.HasSuffix(lower, "/chat/completions") {
 		return trimmed
 	}
@@ -111,8 +117,11 @@ func resolveClassicPlannerSettings(opts classicPlannerResolveOpts) (resolvedClas
 	// 1. Explicit CLI endpoint/model override (for scripting, CI, and headless automation).
 	if strings.TrimSpace(opts.FlagEndpoint) != "" || strings.TrimSpace(opts.FlagModel) != "" {
 		proto := config.CustomProtocolOpenAI
-		if strings.EqualFold(strings.TrimSpace(opts.FlagProvider), string(config.CustomProtocolAnthropic)) {
+		switch strings.ToLower(strings.TrimSpace(opts.FlagProvider)) {
+		case string(config.CustomProtocolAnthropic):
 			proto = config.CustomProtocolAnthropic
+		case string(config.CustomProtocolOpenAIResponses):
+			proto = config.CustomProtocolOpenAIResponses
 		}
 		ep := normalizeClassicEndpoint(opts.FlagEndpoint, proto)
 		model := strings.TrimSpace(opts.FlagModel)

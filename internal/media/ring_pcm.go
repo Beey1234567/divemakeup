@@ -95,6 +95,7 @@ type StreamingPCMDecoder struct {
 	turnEOF      bool
 	awaitingSeek bool
 	closed       bool
+	playbackRef  *PlaybackReference
 }
 
 // NewStreamingPCMDecoder creates a bounded streaming PCM16LE decoder pinned to initialEpoch (>0).
@@ -125,6 +126,14 @@ func NewStreamingPCMDecoder(sampleRate, channels int, maxDuration time.Duration,
 	}
 	d.cond = sync.NewCond(&d.mu)
 	return d, nil
+}
+
+// SetPlaybackReference attaches an optional PlaybackReference fed directly from Read() output
+// so experimental echo pre-filtering tracks audio actually pulled by the mixer (Codex P1-1).
+func (d *StreamingPCMDecoder) SetPlaybackReference(ref *PlaybackReference) {
+	d.mu.Lock()
+	d.playbackRef = ref
+	d.mu.Unlock()
 }
 
 // SampleRate implements audio.Decoder.
@@ -244,11 +253,12 @@ func pcm16ToFloat32(lo, hi byte) float32 {
 // BeginTurn continue returning ErrTurnEnded, preserving terminal turn safety.
 func (d *StreamingPCMDecoder) BeginTurn(epoch uint64, awaitSeek bool) error {
 	d.mu.Lock()
-	defer d.mu.Unlock()
 	if d.closed {
+		d.mu.Unlock()
 		return ErrDecoderClosed
 	}
 	if epoch == 0 || epoch != d.epoch {
+		d.mu.Unlock()
 		return ErrStaleEpoch
 	}
 	d.r = 0
@@ -258,7 +268,12 @@ func (d *StreamingPCMDecoder) BeginTurn(epoch uint64, awaitSeek bool) error {
 	d.readFrames = 0
 	d.turnEOF = false
 	d.awaitingSeek = awaitSeek
+	ref := d.playbackRef
 	d.cond.Broadcast()
+	d.mu.Unlock()
+	if ref != nil {
+		ref.OnInterrupt(time.Now())
+	}
 	return nil
 }
 
@@ -288,11 +303,12 @@ func (d *StreamingPCMDecoder) ResetEpoch(newEpoch uint64) error {
 
 func (d *StreamingPCMDecoder) resetLocked(newEpoch uint64, awaitSeek bool) error {
 	d.mu.Lock()
-	defer d.mu.Unlock()
 	if d.closed {
+		d.mu.Unlock()
 		return ErrDecoderClosed
 	}
 	if newEpoch <= d.epoch {
+		d.mu.Unlock()
 		return ErrEpochNotAdvancing
 	}
 	d.r = 0
@@ -304,7 +320,12 @@ func (d *StreamingPCMDecoder) resetLocked(newEpoch uint64, awaitSeek bool) error
 	d.resetCount++
 	d.turnEOF = false
 	d.awaitingSeek = awaitSeek
+	ref := d.playbackRef
 	d.cond.Broadcast()
+	d.mu.Unlock()
+	if ref != nil {
+		ref.OnInterrupt(time.Now())
+	}
 	return nil
 }
 
@@ -338,9 +359,9 @@ func (d *StreamingPCMDecoder) Read(buf []float32) (int, error) {
 	}
 
 	d.mu.Lock()
-	defer d.mu.Unlock()
 
 	if d.closed || d.awaitingSeek {
+		d.mu.Unlock()
 		return 0, io.EOF
 	}
 	startEpoch := d.epoch
@@ -350,10 +371,12 @@ func (d *StreamingPCMDecoder) Read(buf []float32) (int, error) {
 	}
 
 	if d.closed || d.awaitingSeek || d.epoch != startEpoch {
+		d.mu.Unlock()
 		return 0, io.EOF
 	}
 	if d.n < d.channels {
 		// Natural turnEOF with all complete frames drained.
+		d.mu.Unlock()
 		return 0, io.EOF
 	}
 
@@ -368,6 +391,13 @@ func (d *StreamingPCMDecoder) Read(buf []float32) (int, error) {
 		d.n -= chunk
 	}
 	d.readFrames += int64(copied / d.channels)
+	ref := d.playbackRef
+	rate := d.sampleRate
+	chans := d.channels
+	d.mu.Unlock()
+	if ref != nil && copied > 0 {
+		ref.FeedPlayedFloat32(buf[:copied], rate, chans, time.Now())
+	}
 	return copied, nil
 }
 

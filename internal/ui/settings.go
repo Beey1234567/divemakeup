@@ -1,12 +1,14 @@
 package ui
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -70,6 +72,7 @@ func CustomModelPresets(c Copy) []CustomModelPreset {
 		{ID: "openai", Label: "GPT-6.2 Sol", Protocol: config.CustomProtocolOpenAI, BaseURL: "https://api.openai.com/v1", Model: "gpt-6.2-sol"},
 		{ID: "gemini_free", Label: "Gemini 3.8 Free", Protocol: config.CustomProtocolOpenAI, BaseURL: "https://generativelanguage.googleapis.com/v1beta/openai", Model: "gemini-3.8-flash"},
 		{ID: "siliconflow", Label: "SiliconFlow Free", Protocol: config.CustomProtocolOpenAI, BaseURL: "https://api.siliconflow.cn/v1", Model: "Qwen/Qwen3-VL-8B-Instruct"},
+		{ID: "volc_ark", Label: "Volcengine Ark", Protocol: config.CustomProtocolOpenAI, BaseURL: "https://ark.cn-beijing.volces.com/api/v3", Model: "doubao-seed-2.0-lite"},
 		{ID: "ollama", Label: c.PresetOllamaLabel, Protocol: config.CustomProtocolOpenAI, BaseURL: "http://127.0.0.1:11434/v1", Model: config.DefaultOllamaVisionModel},
 	}
 }
@@ -83,6 +86,7 @@ func PlannerPresets(c Copy) []CustomModelPreset {
 		{ID: "openai", Label: "GPT-6.2 Sol", Protocol: config.CustomProtocolOpenAI, BaseURL: "https://api.openai.com/v1", Model: "gpt-6.2-sol"},
 		{ID: "gemini_free", Label: "Gemini 3.8 Flash", Protocol: config.CustomProtocolOpenAI, BaseURL: "https://generativelanguage.googleapis.com/v1beta/openai", Model: "gemini-3.8-flash"},
 		{ID: "siliconflow", Label: "SiliconFlow", Protocol: config.CustomProtocolOpenAI, BaseURL: "https://api.siliconflow.cn/v1", Model: "deepseek-ai/DeepSeek-V4.1-Flash"},
+		{ID: "volc_ark", Label: "Volcengine Ark", Protocol: config.CustomProtocolOpenAI, BaseURL: "https://ark.cn-beijing.volces.com/api/v3", Model: "doubao-seed-2.0-pro"},
 		{ID: "ollama", Label: c.PresetOllamaLabel, Protocol: config.CustomProtocolOpenAI, BaseURL: "http://127.0.0.1:11434/v1", Model: config.DefaultOllamaPlannerModel},
 	}
 }
@@ -110,22 +114,26 @@ type SettingsState struct {
 	ActiveTab    *ui.Signal[SettingsTab]
 	ModelsSub    *ui.Signal[ModelsSubTab]
 	ReduceMotion *ui.Signal[bool]
+	LiveBarDock  *ui.Signal[string]
 
 	// Tier 1: Realtime / Primary Tutor Model
-	Provider        *ui.Signal[string]
-	QwenRegion      *ui.Signal[string]
-	QwenModel       *ui.Signal[string]
-	WorkspaceID     *ui.Signal[string]
-	GeminiModel     *ui.Signal[string]
-	OpenAIModel     *ui.Signal[string]
-	CustomProtocol  *ui.Signal[string]
-	CustomBaseURL   *ui.Signal[string]
-	CustomModel     *ui.Signal[string]
-	KeyDraft        *ui.Signal[string]
-	KeyConfigured   *ui.Signal[bool]
-	TestingConn     *ui.Signal[bool]
-	ConnResultText  *ui.Signal[string]
-	ConnResultError *ui.Signal[bool]
+	Provider              *ui.Signal[string]
+	QwenRegion            *ui.Signal[string]
+	QwenModel             *ui.Signal[string]
+	WorkspaceID           *ui.Signal[string]
+	GeminiModel           *ui.Signal[string]
+	OpenAIModel           *ui.Signal[string]
+	DoubaoModel           *ui.Signal[string]
+	DoubaoVoice           *ui.Signal[string]
+	CustomProtocol        *ui.Signal[string]
+	CustomBaseURL         *ui.Signal[string]
+	CustomModel           *ui.Signal[string]
+	ShowMoreCustomPresets *ui.Signal[bool]
+	KeyDraft              *ui.Signal[string]
+	KeyConfigured         *ui.Signal[bool]
+	TestingConn           *ui.Signal[bool]
+	ConnResultText        *ui.Signal[string]
+	ConnResultError       *ui.Signal[bool]
 
 	// Tier 2: L1 Decision Model
 	DecisionStrategy        *ui.Signal[string]
@@ -151,6 +159,15 @@ type SettingsState struct {
 	PlannerTesting       *ui.Signal[bool]
 	PlannerConnText      *ui.Signal[string]
 	PlannerConnError     *ui.Signal[bool]
+	GroundingTesting     *ui.Signal[bool]
+	GroundingConnText    *ui.Signal[string]
+	GroundingConnError   *ui.Signal[bool]
+	STTTesting           *ui.Signal[bool]
+	STTConnText          *ui.Signal[string]
+	STTConnError         *ui.Signal[bool]
+	TTSTesting           *ui.Signal[bool]
+	TTSConnText          *ui.Signal[string]
+	TTSConnError         *ui.Signal[bool]
 	V030                 *V030ModelSection
 	V041                 *V041ControlSection
 	KeyVault             *V042KeyVault
@@ -171,11 +188,14 @@ type SettingsState struct {
 	Saving               *ui.Signal[bool]
 
 	// Live permissions & sandbox completion state surfaced cleanly inside Control Center tabs.
-	ScreenPermStatus   *ui.Signal[string]
-	MicPermStatus      *ui.Signal[string]
-	ShowRestartButton  *ui.Signal[bool]
-	PermStatusMsg      *ui.Signal[string]
-	CompletedSandboxes *ui.Signal[*[]string]
+	ScreenPermStatus     *ui.Signal[string]
+	MicPermStatus        *ui.Signal[string]
+	ShowRestartButton    *ui.Signal[bool]
+	PermStatusMsg        *ui.Signal[string]
+	CompletedSandboxes   *ui.Signal[*[]string]
+	SupportReportPreview *ui.Signal[string]
+	SupportReportStatus  *ui.Signal[string]
+	SupportReportError   *ui.Signal[bool]
 
 	OnLangChange                      func(lang Language)
 	OnLangPrefChange                  func(pref Language)
@@ -188,10 +208,14 @@ type SettingsState struct {
 	OnProviderChanged                 func(key config.SecretKey) bool
 	OnTestConnection                  func(cfg config.Config, draftKey []byte) (time.Duration, error)
 	OnTestConnectionWithDraft         func(cfg config.Config, slot config.SecretKey, draftKey []byte, excludeDedicated bool) (time.Duration, error)
+	OnTestConnectionCtx               func(ctx context.Context, cfg config.Config, slot config.SecretKey, draftKey []byte, excludeDedicated bool) (time.Duration, error)
 	OnTestDecisionConnection          func(cfg config.Config, draftKey []byte) (time.Duration, error)
 	OnTestDecisionConnectionWithDraft func(cfg config.Config, slot config.SecretKey, draftKey []byte, excludeDedicated bool) (time.Duration, error)
+	OnTestDecisionConnectionCtx       func(ctx context.Context, cfg config.Config, slot config.SecretKey, draftKey []byte, excludeDedicated bool) (time.Duration, error)
 	OnTestPlannerConnection           func(cfg config.Config, draftKey []byte) (time.Duration, error)
 	OnTestPlannerConnectionWithDraft  func(cfg config.Config, slot config.SecretKey, draftKey []byte, excludeDedicated bool) (time.Duration, error)
+	OnTestPlannerConnectionCtx        func(ctx context.Context, cfg config.Config, slot config.SecretKey, draftKey []byte, excludeDedicated bool) (time.Duration, error)
+	OnTestRoleEndpointCtx             func(ctx context.Context, slot config.SecretKey, protocol config.CustomProtocol, baseURL string, draftSlot config.SecretKey, draftKey []byte, excludeDedicated bool) (time.Duration, error)
 	OnSaveConfig                      func(cfg config.Config) error
 	OnOpenScreenSetting               func()
 	OnOpenMicSetting                  func()
@@ -199,6 +223,8 @@ type SettingsState struct {
 	OnRestartAfterTCC                 func()
 	OnRunSandbox                      func(sandboxID string)
 	OnOpenReplay                      func()
+	OnBuildSupportReport              func() (string, error)
+	OnExportSupportReport             func() (string, string, error)
 	OnOpenURL                         func(url string)
 	OnClose                           func()
 	OnContext                         func(ctx *ui.Context)
@@ -210,6 +236,9 @@ type SettingsState struct {
 	probeGen       atomic.Uint64
 	decProbeGen    atomic.Uint64
 	planProbeGen   atomic.Uint64
+	roleProbeGen   atomic.Uint64
+	probeCancelMu  sync.Mutex
+	probeCancels   map[string]context.CancelFunc
 	credRev        atomic.Uint64 // Non-secret credential revision counter (zero plaintext key in signatures; Astra P2-5/P2-6).
 	decCredRev     atomic.Uint64
 	planCredRev    atomic.Uint64
@@ -237,6 +266,14 @@ func NewSettingsState(langSig *ui.Signal[Language], initialCfg config.Config, ke
 	openaiModel := strings.TrimSpace(cfg.Provider.OpenAIModel)
 	if openaiModel == "" {
 		openaiModel = config.DefaultOpenAIModel
+	}
+	doubaoModel := strings.TrimSpace(cfg.Provider.DoubaoModel)
+	if doubaoModel == "" {
+		doubaoModel = config.DefaultDoubaoModel
+	}
+	doubaoVoice := strings.TrimSpace(cfg.Provider.DoubaoVoice)
+	if doubaoVoice == "" {
+		doubaoVoice = config.DefaultDoubaoVoice
 	}
 	customProto := string(cfg.Provider.EffectiveCustomProtocol())
 	customURL := strings.TrimSpace(cfg.Provider.CustomBaseURL)
@@ -287,9 +324,12 @@ func NewSettingsState(langSig *ui.Signal[Language], initialCfg config.Config, ke
 		WorkspaceID:             ui.NewSignal(cfg.Provider.WorkspaceID),
 		GeminiModel:             ui.NewSignal(geminiModel),
 		OpenAIModel:             ui.NewSignal(openaiModel),
+		DoubaoModel:             ui.NewSignal(doubaoModel),
+		DoubaoVoice:             ui.NewSignal(doubaoVoice),
 		CustomProtocol:          ui.NewSignal(customProto),
 		CustomBaseURL:           ui.NewSignal(customURL),
 		CustomModel:             ui.NewSignal(customModel),
+		ShowMoreCustomPresets:   ui.NewSignal(false),
 		KeyDraft:                ui.NewSignal(""),
 		KeyConfigured:           ui.NewSignal(keyConfigured),
 		TestingConn:             ui.NewSignal(false),
@@ -316,6 +356,16 @@ func NewSettingsState(langSig *ui.Signal[Language], initialCfg config.Config, ke
 		PlannerTesting:          ui.NewSignal(false),
 		PlannerConnText:         ui.NewSignal(""),
 		PlannerConnError:        ui.NewSignal(false),
+		GroundingTesting:        ui.NewSignal(false),
+		GroundingConnText:       ui.NewSignal(""),
+		GroundingConnError:      ui.NewSignal(false),
+		STTTesting:              ui.NewSignal(false),
+		STTConnText:             ui.NewSignal(""),
+		STTConnError:            ui.NewSignal(false),
+		TTSTesting:              ui.NewSignal(false),
+		TTSConnText:             ui.NewSignal(""),
+		TTSConnError:            ui.NewSignal(false),
+		probeCancels:            make(map[string]context.CancelFunc),
 		V030:                    NewV030ModelSection(cfg),
 		V041:                    NewV041ControlSection(cfg),
 		KeyVault:                kv,
@@ -323,7 +373,7 @@ func NewSettingsState(langSig *ui.Signal[Language], initialCfg config.Config, ke
 		Displays:                ui.NewSignal(&dispCopy),
 		ShareConfig:             ui.NewSignal(&shareCopy),
 		MicEnabled:              ui.NewSignal(cfg.Audio.MicEnabled),
-		HandsFree:               ui.NewSignal(false), // Disabled until M2.5 continuous capture wiring.
+		HandsFree:               ui.NewSignal(cfg.Audio.HandsFreeEnabled),
 		OutputRoute:             ui.NewSignal(route),
 		ToggleMaxSecs:           ui.NewSignal(strconv.Itoa(cfg.Audio.MaxTogglePTTDurationSec)),
 		ProtectTerminal:         ui.NewSignal(cfg.Privacy.ProtectTerminals),
@@ -332,6 +382,7 @@ func NewSettingsState(langSig *ui.Signal[Language], initialCfg config.Config, ke
 		SoftCostUSD:             ui.NewSignal(fmt.Sprintf("%.2f", cfg.Budget.SoftCostWarningUSD)),
 		HardCostUSD:             ui.NewSignal(fmt.Sprintf("%.2f", cfg.Budget.HardCostLimitUSD)),
 		ReduceMotion:            ui.NewSignal(cfg.UI.ReduceMotion),
+		LiveBarDock:             ui.NewSignal(string(cfg.UI.EffectiveLiveBarDock())),
 		FeedbackText:            ui.NewSignal(""),
 		FeedbackError:           ui.NewSignal(false),
 		Saving:                  ui.NewSignal(false),
@@ -340,6 +391,9 @@ func NewSettingsState(langSig *ui.Signal[Language], initialCfg config.Config, ke
 		ShowRestartButton:       ui.NewSignal(false),
 		PermStatusMsg:           ui.NewSignal(""),
 		CompletedSandboxes:      ui.NewSignal(&emptySB),
+		SupportReportPreview:    ui.NewSignal(""),
+		SupportReportStatus:     ui.NewSignal(""),
+		SupportReportError:      ui.NewSignal(false),
 		baseCfg:                 cfg,
 	}
 }
@@ -379,8 +433,32 @@ func (st *SettingsState) ClearDraft() {
 	st.invalidateAllProbes()
 }
 
+func (st *SettingsState) replaceProbeContext(slot string) (context.Context, context.CancelFunc) {
+	st.probeCancelMu.Lock()
+	if st.probeCancels == nil {
+		st.probeCancels = make(map[string]context.CancelFunc)
+	}
+	if prev := st.probeCancels[slot]; prev != nil {
+		prev()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	st.probeCancels[slot] = cancel
+	st.probeCancelMu.Unlock()
+	return ctx, cancel
+}
+
+func (st *SettingsState) cancelProbe(slot string) {
+	st.probeCancelMu.Lock()
+	if prev := st.probeCancels[slot]; prev != nil {
+		prev()
+		delete(st.probeCancels, slot)
+	}
+	st.probeCancelMu.Unlock()
+}
+
 func (st *SettingsState) invalidateProviderProbe() {
 	st.probeGen.Add(1)
+	st.cancelProbe("primary")
 	if st.TestingConn != nil {
 		st.TestingConn.Set(false)
 	}
@@ -389,6 +467,7 @@ func (st *SettingsState) invalidateProviderProbe() {
 
 func (st *SettingsState) invalidateDecisionProbe() {
 	st.decProbeGen.Add(1)
+	st.cancelProbe("decision")
 	if st.DecisionTesting != nil {
 		st.DecisionTesting.Set(false)
 	}
@@ -397,16 +476,55 @@ func (st *SettingsState) invalidateDecisionProbe() {
 
 func (st *SettingsState) invalidatePlannerProbe() {
 	st.planProbeGen.Add(1)
+	st.cancelProbe("planner")
 	if st.PlannerTesting != nil {
 		st.PlannerTesting.Set(false)
 	}
 	st.setPlannerConnResult("", false)
 }
 
+func (st *SettingsState) invalidateRoleProbes() {
+	st.roleProbeGen.Add(1)
+	for _, k := range []string{"grounding", "stt", "tts"} {
+		st.cancelProbe(k)
+	}
+	if st.GroundingTesting != nil {
+		st.GroundingTesting.Set(false)
+	}
+	if st.GroundingConnText != nil {
+		st.GroundingConnText.Set("")
+	}
+	if st.STTTesting != nil {
+		st.STTTesting.Set(false)
+	}
+	if st.STTConnText != nil {
+		st.STTConnText.Set("")
+	}
+	if st.TTSTesting != nil {
+		st.TTSTesting.Set(false)
+	}
+	if st.TTSConnText != nil {
+		st.TTSConnText.Set("")
+	}
+}
+
+func (st *SettingsState) cancelAllProbes() {
+	st.probeCancelMu.Lock()
+	for k, fn := range st.probeCancels {
+		if fn != nil {
+			fn()
+		}
+		delete(st.probeCancels, k)
+	}
+	st.probeCancelMu.Unlock()
+}
+
 func (st *SettingsState) invalidateAllProbes() {
 	st.invalidateProviderProbe()
 	st.invalidateDecisionProbe()
 	st.invalidatePlannerProbe()
+	st.invalidateRoleProbes()
+	st.cancelAllProbes()
 }
 
 func signalStr(sig *ui.Signal[string]) string {
@@ -424,6 +542,8 @@ func (st *SettingsState) providerProbeSignature() string {
 		signalStr(st.WorkspaceID),
 		signalStr(st.GeminiModel),
 		signalStr(st.OpenAIModel),
+		signalStr(st.DoubaoModel),
+		signalStr(st.DoubaoVoice),
 		signalStr(st.CustomProtocol),
 		signalStr(st.CustomBaseURL),
 		signalStr(st.CustomModel),
@@ -557,6 +677,20 @@ func (st *SettingsState) syncFromConfigCore(cfg config.Config, keyConfigured boo
 		}
 		st.CustomModel.Set(m)
 	}
+	if st.DoubaoModel != nil {
+		m := strings.TrimSpace(clean.Provider.DoubaoModel)
+		if m == "" {
+			m = config.DefaultDoubaoModel
+		}
+		st.DoubaoModel.Set(m)
+	}
+	if st.DoubaoVoice != nil {
+		v := strings.TrimSpace(clean.Provider.DoubaoVoice)
+		if v == "" {
+			v = config.DefaultDoubaoVoice
+		}
+		st.DoubaoVoice.Set(v)
+	}
 	if !preserveDrafts {
 		st.KeyDraft.Set("")
 	}
@@ -663,7 +797,8 @@ func (st *SettingsState) syncFromConfigCore(cfg config.Config, keyConfigured boo
 	shareCopy := clean.Share
 	st.ShareConfig.Set(&shareCopy)
 	st.MicEnabled.Set(clean.Audio.MicEnabled)
-	st.HandsFree.Set(false)
+	// HandsFree switch is wired to unified MicArbiter + SleepWake + EchoGate continuous capture (v0.5.1).
+	st.HandsFree.Set(clean.Audio.HandsFreeEnabled)
 	route := string(clean.Audio.OutputRoute)
 	if route == "" {
 		route = string(config.AudioRouteUnknown)
@@ -678,6 +813,9 @@ func (st *SettingsState) syncFromConfigCore(cfg config.Config, keyConfigured boo
 	st.SoftCostUSD.Set(fmt.Sprintf("%.2f", clean.Budget.SoftCostWarningUSD))
 	st.HardCostUSD.Set(fmt.Sprintf("%.2f", clean.Budget.HardCostLimitUSD))
 	st.ReduceMotion.Set(clean.UI.ReduceMotion)
+	if st.LiveBarDock != nil {
+		st.LiveBarDock.Set(string(clean.UI.EffectiveLiveBarDock()))
+	}
 	st.setFeedback("", false)
 	// Never clear Saving while an async OnSaveConfig is still in flight; bump syncGen
 	// so any older in-flight completion will not clobber freshly synced edits.
@@ -720,6 +858,8 @@ func (st *SettingsState) ActiveSecretKey() config.SecretKey {
 		return config.SecretKeyGeminiAPIKey
 	case config.ProviderOpenAI:
 		return config.SecretKeyOpenAIAPIKey
+	case config.ProviderDoubao:
+		return config.SecretKeyDoubaoAPIKey
 	case config.ProviderCustom:
 		return config.SecretKeyCustomAPIKey
 	default:
@@ -945,6 +1085,12 @@ func (st *SettingsState) BuildConfig() (config.Config, error) {
 	if st.OpenAIModel != nil {
 		cfg.Provider.OpenAIModel = strings.TrimSpace(st.OpenAIModel.Get())
 	}
+	if st.DoubaoModel != nil {
+		cfg.Provider.DoubaoModel = strings.TrimSpace(st.DoubaoModel.Get())
+	}
+	if st.DoubaoVoice != nil {
+		cfg.Provider.DoubaoVoice = strings.TrimSpace(st.DoubaoVoice.Get())
+	}
 	if st.CustomProtocol != nil {
 		cfg.Provider.CustomProtocol = config.CustomProtocol(strings.TrimSpace(st.CustomProtocol.Get()))
 	}
@@ -1006,7 +1152,7 @@ func (st *SettingsState) BuildConfig() (config.Config, error) {
 	cfg.Share = share
 
 	cfg.Audio.MicEnabled = st.MicEnabled.Get()
-	cfg.Audio.HandsFreeEnabled = false // Disabled until M2.5 continuous capture wiring.
+	cfg.Audio.HandsFreeEnabled = st.HandsFree.Get()
 	cfg.Audio.OutputRoute = config.AudioOutputRoute(strings.TrimSpace(st.OutputRoute.Get()))
 
 	secs, err := strconv.Atoi(strings.TrimSpace(st.ToggleMaxSecs.Get()))
@@ -1046,6 +1192,9 @@ func (st *SettingsState) BuildConfig() (config.Config, error) {
 		cfg.UI.Theme = string(NormalizeThemeMode(string(st.Theme.Get())))
 	}
 	cfg.UI.ReduceMotion = st.ReduceMotion.Get()
+	if st.LiveBarDock != nil {
+		cfg.UI.LiveBarDock = config.LiveBarDock(strings.TrimSpace(st.LiveBarDock.Get()))
+	}
 	// Derive persisted Profile purely from effective configuration so BuildConfig() is 100%
 	// side-effect free and manual edits never persist a stale preset ID (Codex P1-1 / P2-3).
 	if matched := config.DetectProfile(cfg); matched != "" {
@@ -1872,6 +2021,23 @@ func renderGeneralTab(state *SettingsState, c Copy) {
 			})
 		})
 
+		// LiveBar Dock Position (persisted & applied live across multi-monitor/notch safe areas)
+		if state.LiveBarDock != nil {
+			lang := state.Lang.Get()
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Wrap(true), s.Gap(8)).Children(func() {
+				ui.Text(v050Label(lang, "livebar_dock_label")).Style(styleBodyLabel)
+				ui.Spacer()
+				renderSegmentedControl([]struct{ Value, Label string }{
+					{string(config.LiveBarDockTopCenter), v050Label(lang, "dock_top_center")},
+					{string(config.LiveBarDockBottomCenter), v050Label(lang, "dock_bottom_center")},
+					{string(config.LiveBarDockTopRight), v050Label(lang, "dock_top_right")},
+					{string(config.LiveBarDockTopLeft), v050Label(lang, "dock_top_left")},
+				}, state.LiveBarDock.Get(), func(val string) {
+					state.LiveBarDock.Set(val)
+				})
+			})
+		}
+
 		renderGlacierDivider()
 
 		// Reduce Motion
@@ -1977,10 +2143,113 @@ func renderAboutTab(ctx *ui.Context, state *SettingsState, c Copy, reduceFn func
 	// Opt-In Software Updates Card
 	renderAboutUpdateCard(ctx, state, openURL)
 
+	// Gate 2d Compliant Sanitized Support Report Card (read-only preview + atomic 0600 file export, zero Clipboard)
+	renderAboutSupportReportCard(ctx, state)
+
 	// Clean-Room & Security Notice
 	ui.Row().Style(styleCard, s.Align(s.Center), s.Gap(12)).Children(func() {
 		renderIconTile(iconShield, tokStatusOKBg, tokStatusOKFg)
 		ui.Text(c.AboutCleanRoomNote).Style(s.FontSize(12), s.TextColor(tokInkSecondary), s.Grow(1))
+	})
+}
+
+func renderAboutSupportReportCard(ctx *ui.Context, state *SettingsState) {
+	lang := state.Lang.Get()
+	ui.Column().Style(styleCard, s.Gap(10)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
+			renderIconTile(iconShield, tokAccentSoft, tokAccent)
+			ui.Column().Style(s.Gap(2), s.Grow(1)).Children(func() {
+				ui.Text(v050Label(lang, "support_report_title")).Style(styleBodyLabel)
+				ui.Text(v050Label(lang, "support_report_desc")).Style(styleMutedCaption)
+			})
+		})
+		ui.Row().Style(s.Gap(8), s.Wrap(true)).Children(func() {
+			ui.Dynamic(func() {
+				curLang := state.Lang.Get()
+				hasPreview := state.SupportReportPreview != nil && strings.TrimSpace(state.SupportReportPreview.Get()) != ""
+				label := v050Label(curLang, "support_report_preview")
+				if hasPreview {
+					label = v050Label(curLang, "support_report_hide")
+				}
+				ui.Row().Style(styleGhostPillBtn).Label(label).OnClick(func() {
+					if hasPreview {
+						state.SupportReportPreview.Set("")
+						return
+					}
+					if state.OnBuildSupportReport == nil {
+						return
+					}
+					go func() {
+						txt, err := state.OnBuildSupportReport()
+						ctx.Post(func() {
+							if err != nil {
+								state.SupportReportStatus.Set(err.Error())
+								state.SupportReportError.Set(true)
+								return
+							}
+							state.SupportReportError.Set(false)
+							state.SupportReportPreview.Set(txt)
+						})
+					}()
+				}).Children(func() {
+					ui.Text(label).Style(s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(tokInkPrimary), s.NoWrap(true))
+				})
+			})
+			exportLabel := v050Label(lang, "support_report_export")
+			ui.Row().Style(stylePrimaryPillBtn).Label(exportLabel).OnClick(func() {
+				if state.OnExportSupportReport == nil {
+					return
+				}
+				go func() {
+					txt, outPath, err := state.OnExportSupportReport()
+					ctx.Post(func() {
+						if err != nil {
+							state.SupportReportStatus.Set(err.Error())
+							state.SupportReportError.Set(true)
+							return
+						}
+						state.SupportReportError.Set(false)
+						state.SupportReportPreview.Set(txt)
+						state.SupportReportStatus.Set(v050Label(state.Lang.Get(), "support_report_exported") + outPath)
+					})
+				}()
+			}).Children(func() {
+				ui.Text(exportLabel).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(s.Hex("#FFFFFF")), s.NoWrap(true))
+			})
+		})
+		ui.Dynamic(func() {
+			if state.SupportReportStatus == nil {
+				return
+			}
+			msg := strings.TrimSpace(state.SupportReportStatus.Get())
+			if msg == "" {
+				return
+			}
+			col := tokStatusOKFg
+			if state.SupportReportError != nil && state.SupportReportError.Get() {
+				col = tokStatusDangerFg
+			}
+			ui.Text(msg).Style(s.FontSize(12), s.TextColor(col))
+		})
+		ui.Dynamic(func() {
+			if state.SupportReportPreview == nil {
+				return
+			}
+			preview := strings.TrimSpace(state.SupportReportPreview.Get())
+			if preview == "" {
+				return
+			}
+			ui.Box().Style(
+				s.Width(s.Fill),
+				s.Padding(s.Pad(10, 12)),
+				s.Radius(10),
+				s.Background(tokSurfaceSubtle),
+				s.BorderWidth(1),
+				s.BorderColor(tokBorder),
+			).Children(func() {
+				ui.Text(preview).Style(s.FontSize(11), s.TextColor(tokInkSecondary))
+			})
+		})
 	})
 }
 
@@ -2206,14 +2475,14 @@ func renderVoiceTab(state *SettingsState, c Copy) {
 
 		renderGlacierDivider()
 
-		// Hands-Free (cleanly marked M2.5)
+		// Hands-Free (v0.5.1 unified MicArbiter + SleepWake + EchoGate)
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
-			ui.Text(c.SettingsHandsFree).Style(s.FontSize(14), s.FontWeight(s.Medium), s.TextColor(tokInkMuted))
-			ui.Box().Style(s.Padding(s.Pad(2, 8)), s.Radius(999), s.Background(tokSurfaceSubtle), s.BorderWidth(1), s.BorderColor(tokBorder)).Children(func() {
-				ui.Text(c.SettingsHandsFreeBadge).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(tokInkMuted))
+			ui.Text(c.SettingsHandsFree).Style(styleBodyLabel)
+			ui.Box().Style(s.Padding(s.Pad(2, 8)), s.Radius(999), s.Background(tokAccentSoft), s.BorderWidth(1), s.BorderColor(tokBorder)).Children(func() {
+				ui.Text(c.SettingsHandsFreeBadge).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(tokAccentInk))
 			})
 			ui.Spacer()
-			ui.Switch(state.HandsFree, "").Label(c.SettingsHandsFree).Disabled(true)
+			ui.Switch(state.HandsFree, "").Label(c.SettingsHandsFree)
 		})
 	})
 }

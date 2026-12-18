@@ -174,6 +174,7 @@ type DegradedNotice struct {
 type Callbacks struct {
 	OnTranscriptDelta func(epoch uint64, turnID, delta string)
 	OnTranscriptDone  func(epoch uint64, turnID, fullText string)
+	OnUserTranscript  func(epoch uint64, turnID, text string)
 	OnTurnComplete    func(epoch uint64, turnID string)
 	OnDegradedNotice  func(notice DegradedNotice)
 	OnWarning         func(reasonCode, detail string)
@@ -616,7 +617,35 @@ func (e *TutorEngine) Start(ctx context.Context) error {
 
 	e.state.SetConnectionForEpoch(startEpoch, control.ConnReady)
 	go e.runEventPump(evCh)
+
+	// If provider supports explicit mic mute hints (e.g. Doubao V3) and session is not continuously
+	// streaming hands-free audio at startup, notify muted=true so PTT idle gaps never hit 52000042.
+	if !e.policy.HandsFreeAllowed() {
+		e.SetMicMutedHint(ctx, true)
+	}
 	return nil
+}
+
+// SetMicMutedHint forwards an optional microphone mute/unmute lifecycle signal to providers that
+// advertise SupportsMuteHint (e.g. Doubao-Seed-Realtime-1.0) so PTT gaps or voice sleep avoid
+// upstream audio-idle timeouts without ever failing the local turn path (v0.5.1 Codex P1).
+func (e *TutorEngine) SetMicMutedHint(ctx context.Context, muted bool) {
+	if e == nil || e.provider == nil || !e.provider.Capabilities().SupportsMuteHint {
+		return
+	}
+	mp, ok := e.provider.(realtime.MuteHintProvider)
+	if !ok {
+		return
+	}
+	e.mu.Lock()
+	running := e.lifecycle == lifecycleRunning
+	e.mu.Unlock()
+	if !running {
+		return
+	}
+	hintCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	_ = mp.SendMuteHint(hintCtx, muted)
 }
 
 func (e *TutorEngine) rollbackStart() {
@@ -1210,6 +1239,14 @@ func (e *TutorEngine) handleEvent(ev realtime.Event) {
 	case realtime.EventTranscriptDone:
 		if e.callbacks.OnTranscriptDone != nil {
 			cb := e.callbacks.OnTranscriptDone
+			ep, tid, txt := ev.Epoch, ev.TurnID, ev.Text
+			e.enqueueCallback(func() { cb(ep, tid, txt) })
+		}
+
+	case realtime.EventUserTranscript:
+		// Strictly read-only user speech subtitle: never routed to TTS, logs, diagnostics, or approval.
+		if e.callbacks.OnUserTranscript != nil && ev.Text != "" {
+			cb := e.callbacks.OnUserTranscript
 			ep, tid, txt := ev.Epoch, ev.TurnID, ev.Text
 			e.enqueueCallback(func() { cb(ep, tid, txt) })
 		}

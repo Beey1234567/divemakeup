@@ -2,13 +2,18 @@ package ui
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 
 	mygoadapter "github.com/web-casa/divemakeup/internal/adapters/mygo"
 	"github.com/web-casa/divemakeup/internal/config"
+	"github.com/web-casa/divemakeup/internal/control"
 	"github.com/web-casa/divemakeup/internal/decision"
 	"github.com/web-casa/divemakeup/internal/domain"
 	"github.com/web-casa/divemakeup/internal/dsl"
@@ -245,4 +250,184 @@ func RunOfflineEval(ctx context.Context) EvalReport {
 
 	rep.AllPassed = rep.TotalCases > 0 && rep.PassedCases == rep.TotalCases
 	return rep
+}
+
+// SanitizedSupportReport is a strictly typed, allowlisted diagnostic bundle safe for user-triggered
+// file export and read-only UI inspection (v0.5.1 Batch 2.6, Gate 2d compliant — zero mygo.Clipboard,
+// zero free text, zero raw error strings, zero custom hostnames or custom model names, zero secrets).
+type SanitizedSupportReport struct {
+	SchemaVersion       int             `json:"schema_version"`
+	AppVersion          string          `json:"app_version"`
+	GeneratedAtUTC      string          `json:"generated_at_utc"`
+	GOOS                string          `json:"goos"`
+	GOARCH              string          `json:"goarch"`
+	Language            string          `json:"language"`
+	Theme               string          `json:"theme"`
+	LiveBarDock         string          `json:"live_bar_dock"`
+	ActiveProvider      string          `json:"active_provider"`
+	DecisionStrategy    string          `json:"decision_strategy"`
+	DecisionBackend     string          `json:"decision_backend"`
+	GroundingMode       string          `json:"grounding_mode"`
+	LocalLLMEnabled     bool            `json:"local_llm_enabled"`
+	HideFromScreenShare bool            `json:"hide_from_screen_share"`
+	ScreenPermission    string          `json:"screen_permission"`
+	MicPermission       string          `json:"mic_permission"`
+	DisplayCount        int             `json:"display_count"`
+	ConfiguredKeySlots  map[string]bool `json:"configured_key_slots"`
+	RecentErrorCodes    []string        `json:"recent_error_codes,omitempty"`
+}
+
+var allowedSupportErrorCodes = map[string]struct{}{
+	"auth_failed":             {},
+	"rate_limited":            {},
+	"timeout":                 {},
+	"network_error":           {},
+	"audio_idle_timeout":      {},
+	"server_inference_error":  {},
+	"permission_denied":       {},
+	"budget_exhausted":        {},
+	"self_pollution_detected": {},
+	"ws_closed":               {},
+	"stt_failed":              {},
+	"tts_failed":              {},
+	"invalid_config":          {},
+}
+
+func sanitizeSupportEnum(raw string, allowed []string, fallback string) string {
+	v := strings.ToLower(strings.TrimSpace(raw))
+	for _, a := range allowed {
+		if v == a {
+			return v
+		}
+	}
+	return fallback
+}
+
+// BuildSanitizedSupportReport constructs a strictly typed, zero-free-text diagnostic report.
+func BuildSanitizedSupportReport(
+	cfg config.Config,
+	perms control.PermissionSnapshot,
+	displayCount int,
+	hasSecret func(config.SecretKey) bool,
+	recentCodes []string,
+) SanitizedSupportReport {
+	if displayCount < 0 {
+		displayCount = 0
+	}
+	slots := map[string]bool{}
+	for _, sk := range []config.SecretKey{
+		config.SecretKeyQwenAPIKey,
+		config.SecretKeyGeminiAPIKey,
+		config.SecretKeyOpenAIAPIKey,
+		config.SecretKeyDoubaoAPIKey,
+		config.SecretKeyVolcArkAPIKey,
+		config.SecretKeyDeepSeekAPIKey,
+		config.SecretKeyAnthropicAPIKey,
+		config.SecretKeyOpenRouterAPIKey,
+		config.SecretKeyGroqAPIKey,
+		config.SecretKeySiliconFlowAPIKey,
+		config.SecretKeyCustomAPIKey,
+	} {
+		if hasSecret != nil {
+			slots[string(sk)] = hasSecret(sk)
+		} else {
+			slots[string(sk)] = false
+		}
+	}
+	filteredCodes := make([]string, 0, len(recentCodes))
+	for _, code := range recentCodes {
+		c := strings.ToLower(strings.TrimSpace(code))
+		if _, ok := allowedSupportErrorCodes[c]; ok {
+			filteredCodes = append(filteredCodes, c)
+			if len(filteredCodes) >= 16 {
+				break
+			}
+		}
+	}
+	return SanitizedSupportReport{
+		SchemaVersion:       1,
+		AppVersion:          AppVersion,
+		GeneratedAtUTC:      time.Now().UTC().Format(time.RFC3339),
+		GOOS:                runtime.GOOS,
+		GOARCH:              runtime.GOARCH,
+		Language:            sanitizeSupportEnum(cfg.UI.Language, []string{"system", "zh", "en", "zh-tw", "ja", "de", "ko", "es", "fr"}, "system"),
+		Theme:               sanitizeSupportEnum(cfg.UI.Theme, []string{"light", "dark", "system"}, "light"),
+		LiveBarDock:         string(cfg.UI.EffectiveLiveBarDock()),
+		ActiveProvider:      sanitizeSupportEnum(string(cfg.Provider.Active), []string{"mock", "qwen", "gemini", "openai", "doubao", "custom"}, "mock"),
+		DecisionStrategy:    string(cfg.Decision.EffectiveStrategy()),
+		DecisionBackend:     string(cfg.Decision.EffectiveBackend()),
+		GroundingMode:       string(cfg.Grounding.EffectiveMode()),
+		LocalLLMEnabled:     cfg.LocalLLM.Enabled,
+		HideFromScreenShare: cfg.Privacy.HideWindowsFromScreenShare,
+		ScreenPermission:    sanitizeSupportEnum(perms.ScreenRecording, []string{"granted", "denied", "not_determined", "not_required", "unknown"}, "unknown"),
+		MicPermission:       sanitizeSupportEnum(perms.Microphone, []string{"granted", "denied", "not_determined", "not_required", "unknown"}, "unknown"),
+		DisplayCount:        displayCount,
+		ConfiguredKeySlots:  slots,
+		RecentErrorCodes:    filteredCodes,
+	}
+}
+
+// FormatSupportReportJSON serializes rep into indented UTF-8 JSON.
+func FormatSupportReportJSON(rep SanitizedSupportReport) ([]byte, error) {
+	return json.MarshalIndent(rep, "", "  ")
+}
+
+// ExportSanitizedSupportReport atomically writes a sanitized JSON report to targetPath with 0600
+// permissions (best-effort POSIX permissions; Windows inherits user-profile ACLs), rejecting
+// symlink targets fail-closed (Codex P1-12).
+func ExportSanitizedSupportReport(targetPath string, rep SanitizedSupportReport) error {
+	cleanPath := filepath.Clean(strings.TrimSpace(targetPath))
+	if cleanPath == "" || cleanPath == "." {
+		return errors.New("diagnostics: empty export path")
+	}
+	if info, err := os.Lstat(cleanPath); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return errors.New("diagnostics: refusing to overwrite symlink target")
+		}
+		if info.IsDir() {
+			return errors.New("diagnostics: export target is a directory")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	dir := filepath.Dir(cleanPath)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	raw, err := FormatSupportReportJSON(rep)
+	if err != nil {
+		return err
+	}
+	raw = append(raw, '\n')
+	tmp, err := os.CreateTemp(dir, ".dive-support-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(raw); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, cleanPath); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }

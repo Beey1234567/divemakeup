@@ -718,7 +718,7 @@ func TestQwenProviderHardSpendingLimitBlocksToolContinuation(t *testing.T) {
 		Text:              "expensive turn",
 		Observation:       &obs,
 		ObservationSource: tutor.SourcePhysicalCapture,
-	}); err != nil && !errors.Is(err, control.ErrBudgetExhausted) {
+	}); err != nil && !errors.Is(err, control.ErrBudgetExhausted) && !errors.Is(err, tutor.ErrStaleTurnEpoch) {
 		t.Fatalf("SubmitTurn failed unexpectedly: %v", err)
 	}
 

@@ -54,6 +54,7 @@ const (
 	StopSourceHumanTakeover     StopSource = "human_takeover"
 	StopSourceSettingsChange    StopSource = "settings_change"
 	StopSourceDisplayTopology   StopSource = "display_topology"
+	StopSourceIdleTimeout       StopSource = "idle_timeout"
 )
 
 // StopRequest is the single canonical command accepted by StopCoordinator.
@@ -545,7 +546,7 @@ func resolveEffectiveStopMode(requested StopMode, src StopSource) StopMode {
 	switch src {
 	case StopSourceSensitiveWindow, StopSourceSelfPollution, StopSourcePermissionRevoked, StopSourceHumanTakeover:
 		minMode = StopModeSafetyPause
-	case StopSourceTrayQuit, StopSourceBudgetExhausted, StopSourceDisconnect, StopSourceSettingsChange, StopSourceDisplayTopology:
+	case StopSourceTrayQuit, StopSourceBudgetExhausted, StopSourceDisconnect, StopSourceSettingsChange, StopSourceDisplayTopology, StopSourceIdleTimeout:
 		minMode = StopModeEndSession
 	case StopSourceNewPTT, StopSourceTrayInterrupt:
 		minMode = StopModeInterruptReply

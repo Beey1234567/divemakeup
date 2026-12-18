@@ -11,6 +11,16 @@ import (
 	"github.com/web-casa/divemakeup/internal/dsl"
 )
 
+// UserTranscriptCapability declares how (and whether) a provider emits verified user-speech
+// transcription (distinct from assistant output EventTranscriptDelta — Codex v3 P1-7).
+type UserTranscriptCapability uint8
+
+const (
+	UserTranscriptNone             UserTranscriptCapability = iota // No user-side speech transcript emitted.
+	UserTranscriptBatchFinal                                       // Single final transcript after VAD end (e.g. Custom + batch STT).
+	UserTranscriptStreamingPartial                                 // Live incremental user transcription during/after speech (e.g. Gemini Live).
+)
+
 // ProviderCapabilities declares explicit, verified protocol abilities per provider so
 // TutorEngine never assumes unverified features (Codex P0-11).
 type ProviderCapabilities struct {
@@ -23,6 +33,8 @@ type ProviderCapabilities struct {
 	SupportsResponseCancel        bool
 	SupportsAudioTruncate         bool
 	SupportsTextTurn              bool
+	SupportsMuteHint              bool
+	UserTranscriptCap             UserTranscriptCapability
 	MaxImageBase64Bytes           int
 	TargetMicSampleRate           int
 	OutputSampleRate              int
@@ -35,6 +47,7 @@ const (
 	EventSessionReady      EventKind = "session_ready"
 	EventTranscriptDelta   EventKind = "transcript_delta"
 	EventTranscriptDone    EventKind = "transcript_done"
+	EventUserTranscript    EventKind = "user_transcript" // Read-only untrusted user speech subtitle; never drives TTS/logs/approval.
 	EventAudioDelta        EventKind = "audio_delta"
 	EventAudioDone         EventKind = "audio_done"
 	EventAnnotationBatch   EventKind = "annotation_batch"
@@ -86,7 +99,14 @@ type TurnInput struct {
 	Observation *domain.ObservationSnapshot
 }
 
-// Provider abstracts offline Mock, Qwen3.8-Omni-Flash-Realtime, and Gemini 4 Live backends
+// MuteHintProvider is an optional interface implemented by realtime providers (e.g. Doubao V3)
+// that accept explicit microphone mute/unmute signals during push-to-talk idle gaps or soft sleep
+// to prevent upstream audio-idle disconnects (v0.5.1 Codex P1).
+type MuteHintProvider interface {
+	SendMuteHint(ctx context.Context, muted bool) error
+}
+
+// Provider abstracts offline Mock, Qwen3.8-Omni-Flash-Realtime, Doubao-Seed-Realtime-1.0, and Gemini 4 Live backends
 // behind a single read-only, epoch-fenced streaming interface.
 type Provider interface {
 	Name() string

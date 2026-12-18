@@ -43,15 +43,60 @@ type MicFrame struct {
 // MicOptions configures read-only microphone capture.
 // SystemAudio loopback is intentionally NOT exposed (ADR-0002 forbids SystemAudio in M1).
 type MicOptions struct {
-	DeviceID      string // Empty = OS default microphone; non-empty MUST match an enumerated KindMicrophone device.
-	SampleRate    int    // Default 16000 Hz mono (24000 Hz also supported).
-	FrameDuration time.Duration
-	QueueCapacity int           // Bounded frame channel capacity (default 128).
-	MaxDuration   time.Duration // Optional safety ceiling for global toggle-to-talk (0 = unlimited).
-	HighPass      bool          // Optional gentle DC/rumble high-pass filter in Recorder.
-	OnMaxDuration func(epoch uint64)
-	OnError       func(err error)      // Invoked asynchronously on capture device disconnect/failure (Audit P1-4).
-	Backend       audiocapture.Backend // Optional injection for deterministic CI FakeBackend tests.
+	DeviceID               string // Empty = OS default microphone; non-empty MUST match an enumerated KindMicrophone device.
+	SampleRate             int    // Default 16000 Hz mono (24000 Hz also supported).
+	FrameDuration          time.Duration
+	QueueCapacity          int           // Bounded frame channel capacity (default 128).
+	MaxDuration            time.Duration // Optional safety ceiling for global toggle-to-talk (0 = unlimited).
+	HighPass               bool          // Optional gentle DC/rumble high-pass filter in Recorder.
+	OnMaxDuration          func(epoch uint64)
+	OnError                func(err error)         // Invoked asynchronously on capture device disconnect/failure (Audit P1-4).
+	Backend                audiocapture.Backend    // Optional injection for deterministic CI FakeBackend tests.
+	RecoveryBackoffs       []time.Duration         // Optional override for transient audio error reconnect backoffs (default [150ms, 400ms, 900ms]).
+	ShouldContinueRecovery func(epoch uint64) bool // Optional external lease/policy gate re-checked before each reconnect attempt.
+}
+
+var defaultMicRecoveryBackoffs = []time.Duration{
+	150 * time.Millisecond,
+	400 * time.Millisecond,
+	900 * time.Millisecond,
+}
+
+// isRecoverableAudioTransientErr strictly allowlists transient OS audio device handoff/underrun
+// errors (e.g. Windows WASAPI Bluetooth HFP/A2DP profile switch) while never retrying permission
+// denials, disallowed devices, or generic stream errors (v0.5.1 Batch 1.3).
+func isRecoverableAudioTransientErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, ErrDisallowedAudioDevice) || errors.Is(err, ErrMicClosed) || errors.Is(err, context.Canceled) {
+		return false
+	}
+	low := strings.ToLower(err.Error())
+	// Explicit never-retry deny list.
+	for _, denied := range []string{
+		"permission", "access denied", "e_accessdenied", "unauthorized", "not authorized",
+		"forbidden", "privacy", "disallowed",
+	} {
+		if strings.Contains(low, denied) {
+			return false
+		}
+	}
+	for _, allowed := range []string{
+		"audclnt_e_device_invalidated",
+		"device_invalidated",
+		"device invalidated",
+		"buffer underrun",
+		"buffer overrun",
+		"xrun",
+		"audclnt_e_service_not_running",
+		"kaudiohardwarebaddeviceerror",
+	} {
+		if strings.Contains(low, allowed) {
+			return true
+		}
+	}
+	return false
 }
 
 // MicStats summarizes non-PII capture telemetry.
@@ -62,6 +107,7 @@ type MicStats struct {
 	EmittedFrames   uint64
 	DroppedFrames   uint64
 	MaxDurationHits uint64
+	RecoveredCount  uint64
 	Closed          bool
 }
 
@@ -132,21 +178,27 @@ func validateMicrophoneDeviceID(deviceID string, backend audiocapture.Backend) e
 //  5. Monotonic startGen ensures Abort() always wins over concurrent Start().
 type MicCapturer struct {
 	opts   MicOptions
-	rec    *audiocapture.Recorder
+	rec    *audiocapture.Recorder // Mutated/closed strictly under m.mu.
+	recPtr atomic.Pointer[audiocapture.Recorder]
 	framer *media.PCMFramer
 
 	mu          sync.Mutex
+	cancelMu    sync.Mutex
+	capCtx      context.Context
+	capCancel   context.CancelFunc
 	framerMu    sync.Mutex
 	startGen    atomic.Uint64
 	activeEpoch atomic.Uint64
 	aborted     atomic.Bool
 	closed      atomic.Bool
 	maxDurFired atomic.Bool
+	recovering  atomic.Bool
 
 	frameCh         chan MicFrame
 	emittedFrames   atomic.Uint64
 	droppedFrames   atomic.Uint64
 	maxDurationHits atomic.Uint64
+	recoveredCount  atomic.Uint64
 	maxFramesLimit  int64
 	runFrames       atomic.Int64
 	notifyWg        sync.WaitGroup
@@ -187,27 +239,95 @@ func NewMicCapturer(opts MicOptions) (*MicCapturer, error) {
 		maxFramesLimit: maxFrames,
 	}
 
-	rec, err := audiocapture.Open(audiocapture.Options{
-		DeviceID:      strings.TrimSpace(opts.DeviceID),
-		SystemAudio:   false, // ADR-0002 hard invariant: SystemAudio loopback is forbidden in M1.
-		Format:        audiocapture.Format{SampleRate: opts.SampleRate, Channels: 1},
-		FrameDuration: opts.FrameDuration,
-		HighPass:      opts.HighPass,
-		Backend:       opts.Backend,
-		OnSamples:     mc.onSamples,
-		OnError:       mc.onRecorderError,
-	})
+	rec, err := mc.openRecorder()
 	if err != nil {
 		return nil, err
 	}
 	mc.rec = rec
+	mc.recPtr.Store(rec)
 	return mc, nil
+}
+
+func (m *MicCapturer) openRecorder() (*audiocapture.Recorder, error) {
+	return audiocapture.Open(audiocapture.Options{
+		DeviceID:      strings.TrimSpace(m.opts.DeviceID),
+		SystemAudio:   false, // ADR-0002 hard invariant: SystemAudio loopback is forbidden in M1.
+		Format:        audiocapture.Format{SampleRate: m.opts.SampleRate, Channels: 1},
+		FrameDuration: m.opts.FrameDuration,
+		HighPass:      m.opts.HighPass,
+		Backend:       m.opts.Backend,
+		OnSamples:     m.onSamples,
+		OnError:       m.onRecorderError,
+	})
+}
+
+func (m *MicCapturer) resetCaptureContext() context.Context {
+	m.cancelMu.Lock()
+	if m.capCancel != nil {
+		m.capCancel()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	m.capCtx = ctx
+	m.capCancel = cancel
+	m.cancelMu.Unlock()
+	return ctx
+}
+
+func (m *MicCapturer) cancelCaptureContext() {
+	m.cancelMu.Lock()
+	if m.capCancel != nil {
+		m.capCancel()
+		m.capCancel = nil
+	}
+	m.capCtx = nil
+	m.cancelMu.Unlock()
+}
+
+func (m *MicCapturer) currentCaptureContext() context.Context {
+	m.cancelMu.Lock()
+	ctx := m.capCtx
+	m.cancelMu.Unlock()
+	return ctx
+}
+
+func (m *MicCapturer) recoveryBackoffs() []time.Duration {
+	if len(m.opts.RecoveryBackoffs) > 0 {
+		return m.opts.RecoveryBackoffs
+	}
+	return defaultMicRecoveryBackoffs
 }
 
 // onRecorderError propagates asynchronous OS audio device failures (e.g. headset unplugged
 // or WASAPI AUDCLNT_E_DEVICE_INVALIDATED) without blocking the recorder thread (Audit P1-4).
+// Allowlisted transient audio errors attempt serialized backoff reconnection bound to the
+// current capture generation before escalating terminally (v0.5.1 Batch 1.3).
 func (m *MicCapturer) onRecorderError(err error) {
-	if err == nil || m.closed.Load() {
+	if err == nil || m.closed.Load() || m.aborted.Load() {
+		return
+	}
+	ep := m.activeEpoch.Load()
+	myGen := m.startGen.Load()
+	if ep == 0 {
+		return
+	}
+	if isRecoverableAudioTransientErr(err) {
+		capCtx := m.currentCaptureContext()
+		if capCtx != nil && capCtx.Err() == nil && !m.recovering.Swap(true) {
+			m.notifyWg.Add(1)
+			go func() {
+				defer m.notifyWg.Done()
+				m.recoverTransientCapture(capCtx, myGen, ep, err)
+			}()
+			return
+		}
+		// Another recovery loop is already active for this capture generation.
+		return
+	}
+	m.failTerminalError(myGen, err)
+}
+
+func (m *MicCapturer) failTerminalError(expectedGen uint64, err error) {
+	if m.closed.Load() || m.startGen.Load() != expectedGen {
 		return
 	}
 	m.aborted.Store(true)
@@ -219,6 +339,88 @@ func (m *MicCapturer) onRecorderError(err error) {
 			defer m.notifyWg.Done()
 			cb(err)
 		}()
+	}
+}
+
+func (m *MicCapturer) recoverTransientCapture(capCtx context.Context, myGen, ep uint64, initialErr error) {
+	defer m.recovering.Store(false)
+	lastErr := initialErr
+
+	for _, wait := range m.recoveryBackoffs() {
+		if wait > 0 {
+			timer := time.NewTimer(wait)
+			select {
+			case <-capCtx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+		}
+		if capCtx.Err() != nil || m.closed.Load() || m.aborted.Load() || m.startGen.Load() != myGen || m.activeEpoch.Load() != ep {
+			return
+		}
+		if m.opts.ShouldContinueRecovery != nil && !m.opts.ShouldContinueRecovery(ep) {
+			return
+		}
+
+		m.mu.Lock()
+		if capCtx.Err() != nil || m.closed.Load() || m.aborted.Load() || m.startGen.Load() != myGen || m.activeEpoch.Load() != ep {
+			m.mu.Unlock()
+			return
+		}
+		if m.opts.ShouldContinueRecovery != nil && !m.opts.ShouldContinueRecovery(ep) {
+			m.mu.Unlock()
+			return
+		}
+		if err := validateMicrophoneDeviceID(m.opts.DeviceID, m.opts.Backend); err != nil {
+			m.mu.Unlock()
+			m.failTerminalError(myGen, err)
+			return
+		}
+		newRec, err := m.openRecorder()
+		if err != nil {
+			lastErr = err
+			m.mu.Unlock()
+			if !isRecoverableAudioTransientErr(err) {
+				m.failTerminalError(myGen, err)
+				return
+			}
+			continue
+		}
+		oldRec := m.rec
+		m.rec = newRec
+		m.recPtr.Store(newRec)
+		if oldRec != nil {
+			_ = oldRec.Close()
+		}
+		m.framerMu.Lock()
+		m.framer.Reset()
+		m.framerMu.Unlock()
+
+		startErr := newRec.Start()
+		if startErr != nil {
+			lastErr = startErr
+			m.mu.Unlock()
+			if !isRecoverableAudioTransientErr(startErr) {
+				m.failTerminalError(myGen, startErr)
+				return
+			}
+			continue
+		}
+		// Revalidate generation AFTER newRec.Start() so concurrent Abort/Stop/Close always wins.
+		if capCtx.Err() != nil || m.closed.Load() || m.aborted.Load() || m.startGen.Load() != myGen || m.activeEpoch.Load() != ep {
+			newRec.RequestStop()
+			m.mu.Unlock()
+			return
+		}
+		m.recoveredCount.Add(1)
+		m.mu.Unlock()
+		return
+	}
+
+	// Exhausted all transient retries without recovering -> fail closed & report terminal error.
+	if capCtx.Err() == nil && !m.closed.Load() && !m.aborted.Load() && m.startGen.Load() == myGen {
+		m.failTerminalError(myGen, lastErr)
 	}
 }
 
@@ -274,7 +476,9 @@ func (m *MicCapturer) onSamples(samples []float32, info audiocapture.FrameInfo) 
 
 	if hitMax && !m.maxDurFired.Swap(true) {
 		m.maxDurationHits.Add(1)
-		m.rec.RequestStop()
+		if rec := m.recPtr.Load(); rec != nil {
+			rec.RequestStop()
+		}
 		if fn := m.opts.OnMaxDuration; fn != nil {
 			m.notifyWg.Add(1)
 			go func(epoch uint64) {
@@ -299,6 +503,7 @@ func (m *MicCapturer) Start(epoch uint64) error {
 	}
 
 	myGen := m.startGen.Add(1)
+	m.resetCaptureContext()
 	_ = m.rec.Stop()
 	m.drainQueue()
 
@@ -319,6 +524,7 @@ func (m *MicCapturer) Start(epoch uint64) error {
 
 	if err := m.rec.Start(); err != nil {
 		m.activeEpoch.Store(0)
+		m.cancelCaptureContext()
 		return err
 	}
 
@@ -326,6 +532,7 @@ func (m *MicCapturer) Start(epoch uint64) error {
 	// If maxDurFired already triggered on the initial chunk, Start() succeeded cleanly.
 	if (m.closed.Load() || m.startGen.Load() != myGen) && !m.maxDurFired.Load() {
 		m.activeEpoch.Store(0)
+		m.cancelCaptureContext()
 		m.rec.RequestStop()
 		m.framerMu.Lock()
 		m.framer.Reset()
@@ -342,6 +549,9 @@ func (m *MicCapturer) Start(epoch uint64) error {
 // StopAndCommit synchronously stops capture and returns the final silence-padded 20ms tail
 // frame ONLY if the run was not aborted AND Recorder reported no fatal terminal error.
 func (m *MicCapturer) StopAndCommit() (*MicFrame, error) {
+	// Invalidate generation and cancel any pending transient reconnect loop BEFORE locking/stopping.
+	m.startGen.Add(1)
+	m.cancelCaptureContext()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed.Load() {
@@ -384,10 +594,11 @@ func (m *MicCapturer) StopAndCommit() (*MicFrame, error) {
 // buffers, and drains queued frames. Safe to call from UI threads, StopCoordinator, or callbacks.
 func (m *MicCapturer) Abort() {
 	m.startGen.Add(1)
+	m.cancelCaptureContext()
 	m.aborted.Store(true)
 	m.activeEpoch.Store(0)
-	if m.rec != nil {
-		m.rec.RequestStop()
+	if rec := m.recPtr.Load(); rec != nil {
+		rec.RequestStop()
 	}
 	m.framerMu.Lock()
 	m.framer.Reset()
@@ -409,6 +620,7 @@ func (m *MicCapturer) Stats() MicStats {
 		EmittedFrames:   m.emittedFrames.Load(),
 		DroppedFrames:   m.droppedFrames.Load(),
 		MaxDurationHits: m.maxDurationHits.Load(),
+		RecoveredCount:  m.recoveredCount.Load(),
 		Closed:          m.closed.Load(),
 	}
 }
@@ -418,6 +630,7 @@ func (m *MicCapturer) Stats() MicStats {
 // can never self-deadlock; external callers may optionally call WaitCallbacks().
 func (m *MicCapturer) Close() error {
 	m.startGen.Add(1)
+	m.cancelCaptureContext()
 	m.mu.Lock()
 	if m.closed.Swap(true) {
 		m.mu.Unlock()
@@ -425,7 +638,11 @@ func (m *MicCapturer) Close() error {
 	}
 	m.aborted.Store(true)
 	m.activeEpoch.Store(0)
-	err := m.rec.Close()
+	var err error
+	if m.rec != nil {
+		err = m.rec.Close()
+		m.recPtr.Store(nil)
+	}
 	m.framerMu.Lock()
 	m.framer.Reset()
 	m.framerMu.Unlock()

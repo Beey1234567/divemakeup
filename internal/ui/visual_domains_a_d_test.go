@@ -834,7 +834,7 @@ func TestVisualDomainD_Settings(t *testing.T) {
 	}
 	last := savedCfgs[len(savedCfgs)-1]
 	savedMu.Unlock()
-	if !last.Audio.MicEnabled || last.Audio.HandsFreeEnabled || !last.UI.ReduceMotion || last.Privacy.ProtectTerminals {
+	if !last.Audio.MicEnabled || !last.Audio.HandsFreeEnabled || !last.UI.ReduceMotion || last.Privacy.ProtectTerminals {
 		t.Fatalf("TC-D07: saved config mismatch: %+v", last)
 	}
 	sD07 := saveVisualPNG(t, "D07_settings_switches_saved.png", imgD07, "Control Center Voice Tab & Saved Feedback", true)
@@ -842,7 +842,7 @@ func TestVisualDomainD_Settings(t *testing.T) {
 		CaseID: "TC-D07", Domain: "D", Title: "Control Center 语音页与配置保存",
 		EvidenceKind: evMyGoRaster, AssertKind: assertChanged,
 		DurationMS:  float64(time.Since(t0).Microseconds()) / 1000.0,
-		Assertions:  []string{"MicEnabled=true, HandsFree=false (M2.5 disabled), ReduceMotion=true, ProtectTerminals=false persisted"},
+		Assertions:  []string{"MicEnabled=true, HandsFree=true (v0.5.1 enabled), ReduceMotion=true, ProtectTerminals=false persisted"},
 		Screenshots: []visualScreenshotMeta{sD07},
 	})
 

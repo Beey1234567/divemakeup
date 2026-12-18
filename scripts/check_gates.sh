@@ -88,7 +88,7 @@ check_forbidden_deps() {
 
 # Positive allowlist check for ADR-0002 / ADR-0004 read-only cmd/dive internal packages.
 # internal/ipc is permitted transitively ONLY via AST-audited internal/uiclient (direct imports of internal/ipc by cmd/dive or internal/ui are strictly forbidden below).
-M1_DIVE_ALLOWLIST_RE='^github\.com/web-casa/divemakeup/internal/(domain|dsl|control|decision|config|media|ui|uiclient|ipc|telemetry|ports|privacy|platform/observe|engine/tutor|engine/realtime|adapters/realtime/(qwen|gemini|openai|custom|mock)|adapters/mygo)($|/)'
+M1_DIVE_ALLOWLIST_RE='^github\.com/web-casa/divemakeup/internal/(domain|dsl|control|decision|config|media|ui|uiclient|ipc|telemetry|ports|privacy|platform/observe|engine/tutor|engine/realtime|adapters/realtime/(qwen|gemini|openai|doubao|custom|mock)|adapters/mygo)($|/)'
 
 check_dive_allowlist_selftest() {
   local bad_pkgs=(
@@ -242,7 +242,7 @@ EXPECTED_CMDS=(
 BUILD_DIR="$(mktemp -d)"
 trap 'rm -rf -- "$BUILD_DIR"' EXIT
 
-echo "=== Gates 1-4: Per-target dependency isolation (incl. Gate 2e proposer isolation), AST check + CGO_ENABLED=0 4-arch build ==="
+echo "=== Gates 1-4: Per-target dependency isolation (incl. Gate 2e proposer isolation), AST check + CGO_ENABLED=0 6-arch build ==="
 for target in "${TARGETS[@]}"; do
   GOOS="${target%/*}"
   GOARCH="${target#*/}"

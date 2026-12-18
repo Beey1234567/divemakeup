@@ -605,6 +605,30 @@ func (b *darwinBackend) ActiveWindow(ctx context.Context, excludePIDs []int) (do
 	return primaryWin, topModal, nil
 }
 
+// LookupWindow resolves a specific on-screen macOS window by WindowID via read-only CGWindowListCopyWindowInfo.
+func (b *darwinBackend) LookupWindow(ctx context.Context, windowID string, excludePIDs []int) (domain.WindowIdentity, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.WindowIdentity{}, err
+	}
+	if err := b.syms.init(); err != nil {
+		return domain.WindowIdentity{}, err
+	}
+	secureInput := b.syms.isSecureEventInputEnabled()
+	entries, err := b.listOnScreenWindows(secureInput)
+	if err != nil {
+		return domain.WindowIdentity{}, err
+	}
+	for _, e := range entries {
+		if slices.Contains(excludePIDs, e.ident.PID) {
+			continue
+		}
+		if e.ident.WindowID == windowID {
+			return e.ident, nil
+		}
+	}
+	return domain.WindowIdentity{}, fmt.Errorf("observe: darwin window %q not found", windowID)
+}
+
 // CaptureDisplays captures authorized displays via ScreenCaptureKit SCScreenshotManager
 // while explicitly constructing an SCContentFilter excluding ALL windows belonging to
 // excludePIDs or excludeWindowIDs, AND collecting background sensitive/own window regions

@@ -73,6 +73,7 @@ const (
 	ProviderQwen   ProviderID = "qwen"
 	ProviderGemini ProviderID = "gemini"
 	ProviderOpenAI ProviderID = "openai"
+	ProviderDoubao ProviderID = "doubao"
 	ProviderCustom ProviderID = "custom"
 )
 
@@ -80,8 +81,9 @@ const (
 type CustomProtocol string
 
 const (
-	CustomProtocolOpenAI    CustomProtocol = "openai_compat"
-	CustomProtocolAnthropic CustomProtocol = "anthropic_compat"
+	CustomProtocolOpenAI          CustomProtocol = "openai_compat"
+	CustomProtocolOpenAIResponses CustomProtocol = "openai_responses"
+	CustomProtocolAnthropic       CustomProtocol = "anthropic_compat"
 )
 
 // DecisionStrategy selects how Dive Makeup coordinates L0 local rules with L1 fast decision models.
@@ -202,9 +204,14 @@ const (
 	OpenRouterRealtimePath     = "/api/v1/realtime"
 	EndpointOpenRouterRealtime = "wss://openrouter.ai" + OpenRouterRealtimePath
 
+	DoubaoSeedRealtimePath     = "/api/v3/realtime"
+	EndpointDoubaoSeedRealtime = "wss://openspeech.bytedance.com" + DoubaoSeedRealtimePath
+
 	DefaultQwenModel               = "qwen3.8-omni-flash-realtime"
 	DefaultGeminiModel             = "gemini-4-live"
 	DefaultOpenAIModel             = "gpt-realtime-2.1"
+	DefaultDoubaoModel             = "1.3.0.0" // Official Volcengine Doubao-Seed-Realtime-1.0 session.model ID.
+	DefaultDoubaoVoice             = "zh_female_vv_jupiter_bigtts"
 	DefaultCustomProtocol          = CustomProtocolOpenAI
 	DefaultCustomBaseURL           = "https://api.openai.com/v1"
 	DefaultCustomModel             = "gpt-6.2-sol"
@@ -228,6 +235,12 @@ const (
 	DefaultPlannerModel            = "deepseek-flash"
 	DefaultServerVADSilenceMS      = 320
 	DefaultSpeculativePrestartMS   = 120
+	DefaultPreRollMillis           = 400
+	MaxPreRollMillis               = 2000
+	DefaultIdleSleepSeconds        = 60
+	MaxIdleSleepSeconds            = 3600
+	DefaultIdleTimeoutMinutes      = 10
+	MaxIdleTimeoutMinutes          = 240
 )
 
 // ShareConfig controls display sharing defaults. Zero-value ShareMode fails closed.
@@ -249,13 +262,44 @@ const (
 	AudioRouteHeadphones AudioOutputRoute = "headphones"
 )
 
+// TurnStyle controls conversational turn-taking patience vs responsiveness (v0.5.1 Batch 4.3).
+type TurnStyle string
+
+const (
+	TurnStyleTutorPatient TurnStyle = "tutor_patient"
+	TurnStyleConciseFast  TurnStyle = "concise_fast"
+)
+
 // AudioConfig controls optional microphone capture and voice interaction ergonomics.
 type AudioConfig struct {
-	MicEnabled              bool             `json:"mic_enabled"`
-	HandsFreeEnabled        bool             `json:"hands_free_enabled"`
-	OutputRoute             AudioOutputRoute `json:"output_route,omitempty"`
-	MaxTogglePTTDurationSec int              `json:"max_toggle_ptt_duration_sec"`
-	ChimeEnabled            bool             `json:"chime_enabled"`
+	MicEnabled                   bool             `json:"mic_enabled"`
+	HandsFreeEnabled             bool             `json:"hands_free_enabled"`
+	OutputRoute                  AudioOutputRoute `json:"output_route,omitempty"`
+	MaxTogglePTTDurationSec      int              `json:"max_toggle_ptt_duration_sec"`
+	ChimeEnabled                 bool             `json:"chime_enabled"`
+	PreRollMillis                *int             `json:"pre_roll_millis,omitempty"`
+	EnableExperimentalEchoFilter bool             `json:"enable_experimental_echo_filter,omitempty"`
+	TurnStyle                    TurnStyle        `json:"turn_style,omitempty"`
+	EnableFastTurnJudge          bool             `json:"enable_fast_turn_judge,omitempty"`
+	TurnJudgeEndpoint            string           `json:"turn_judge_endpoint,omitempty"`
+	TurnJudgeModel               string           `json:"turn_judge_model,omitempty"`
+}
+
+// EffectivePreRollMillis returns the configured pre-roll buffer duration in milliseconds.
+// nil uses DefaultPreRollMillis (400ms); an explicit *0 disables pre-roll (first syllable not guaranteed).
+func (a AudioConfig) EffectivePreRollMillis() int {
+	if a.PreRollMillis == nil {
+		return DefaultPreRollMillis
+	}
+	return *a.PreRollMillis
+}
+
+// EffectiveTurnStyle returns the normalized TurnStyle (defaulting to TurnStyleTutorPatient).
+func (a AudioConfig) EffectiveTurnStyle() TurnStyle {
+	if a.TurnStyle == TurnStyleConciseFast {
+		return TurnStyleConciseFast
+	}
+	return TurnStyleTutorPatient
 }
 
 // PrivacyConfig controls user-adjustable privacy preferences while enforcing non-disableable
@@ -273,18 +317,61 @@ type BudgetConfig struct {
 	MaxSessionMinutes  int     `json:"max_session_minutes"`
 	SoftCostWarningUSD float64 `json:"soft_cost_warning_usd"`
 	HardCostLimitUSD   float64 `json:"hard_cost_limit_usd"`
+	IdleSleepSeconds   *int    `json:"idle_sleep_seconds,omitempty"`
+	IdleTimeoutMinutes *int    `json:"idle_timeout_minutes,omitempty"`
 }
+
+// EffectiveIdleSleepSeconds returns the soft voice sleep delay in seconds (nil -> 60s; *0 -> disabled).
+func (b BudgetConfig) EffectiveIdleSleepSeconds() int {
+	if b.IdleSleepSeconds == nil {
+		return DefaultIdleSleepSeconds
+	}
+	return *b.IdleSleepSeconds
+}
+
+// EffectiveIdleTimeoutMinutes returns the hard idle disconnect timeout in minutes (nil -> 10m; *0 -> disabled).
+func (b BudgetConfig) EffectiveIdleTimeoutMinutes() int {
+	if b.IdleTimeoutMinutes == nil {
+		return DefaultIdleTimeoutMinutes
+	}
+	return *b.IdleTimeoutMinutes
+}
+
+// LiveBarDock enumerates the user-configured screen anchor corner/edge for the floating LiveBar (v0.5.1 Batch 1.4).
+type LiveBarDock string
+
+const (
+	LiveBarDockTopCenter    LiveBarDock = "top_center"
+	LiveBarDockBottomCenter LiveBarDock = "bottom_center"
+	LiveBarDockTopRight     LiveBarDock = "top_right"
+	LiveBarDockTopLeft      LiveBarDock = "top_left"
+)
 
 // UIConfig holds non-sensitive interface preferences, global hotkey bindings, and TCC restart flags.
 type UIConfig struct {
-	Language              string `json:"language"`
-	Theme                 string `json:"theme,omitempty"` // "light" (default), "dark", or "system"
-	ReduceMotion          bool   `json:"reduce_motion"`
-	OnboardingCompleted   bool   `json:"onboarding_completed"`
-	PendingTCCRestart     bool   `json:"pending_tcc_restart"`
-	TogglePTTHotkey       string `json:"toggle_ptt_hotkey,omitempty"`
-	EmergencyStopHotkey   string `json:"emergency_stop_hotkey,omitempty"`
-	GentleMouseDeadZonePx int    `json:"gentle_mouse_dead_zone_px,omitempty"`
+	Language              string      `json:"language"`
+	Theme                 string      `json:"theme,omitempty"` // "light" (default), "dark", or "system"
+	ReduceMotion          bool        `json:"reduce_motion"`
+	OnboardingCompleted   bool        `json:"onboarding_completed"`
+	PendingTCCRestart     bool        `json:"pending_tcc_restart"`
+	TogglePTTHotkey       string      `json:"toggle_ptt_hotkey,omitempty"`
+	EmergencyStopHotkey   string      `json:"emergency_stop_hotkey,omitempty"`
+	GentleMouseDeadZonePx int         `json:"gentle_mouse_dead_zone_px,omitempty"`
+	LiveBarDock           LiveBarDock `json:"live_bar_dock,omitempty"`
+}
+
+// EffectiveLiveBarDock returns the validated dock preference or LiveBarDockTopCenter by default.
+func (u UIConfig) EffectiveLiveBarDock() LiveBarDock {
+	switch LiveBarDock(strings.ToLower(strings.TrimSpace(string(u.LiveBarDock)))) {
+	case LiveBarDockBottomCenter:
+		return LiveBarDockBottomCenter
+	case LiveBarDockTopRight:
+		return LiveBarDockTopRight
+	case LiveBarDockTopLeft:
+		return LiveBarDockTopLeft
+	default:
+		return LiveBarDockTopCenter
+	}
 }
 
 // EffectiveTogglePTTHotkey returns the configured voice hotkey or DefaultTogglePTTHotkey.
@@ -311,6 +398,8 @@ type ProviderConfig struct {
 	WorkspaceID        string         `json:"workspace_id,omitempty"`
 	GeminiModel        string         `json:"gemini_model"`
 	OpenAIModel        string         `json:"openai_model,omitempty"`
+	DoubaoModel        string         `json:"doubao_model,omitempty"`
+	DoubaoVoice        string         `json:"doubao_voice,omitempty"`
 	OpenRouterRealtime bool           `json:"openrouter_realtime,omitempty"`
 	OpenAIResponsesWS  bool           `json:"openai_responses_ws,omitempty"`
 	CustomProtocol     CustomProtocol `json:"custom_protocol,omitempty"`
@@ -419,6 +508,8 @@ func DefaultConfig() Config {
 			QwenModel:         DefaultQwenModel,
 			GeminiModel:       DefaultGeminiModel,
 			OpenAIModel:       DefaultOpenAIModel,
+			DoubaoModel:       DefaultDoubaoModel,
+			DoubaoVoice:       DefaultDoubaoVoice,
 			CustomProtocol:    DefaultCustomProtocol,
 			CustomBaseURL:     DefaultCustomBaseURL,
 			CustomModel:       DefaultCustomModel,
@@ -509,11 +600,22 @@ func DefaultConfig() Config {
 	}
 }
 
-// Clone returns a deep copy of Config so callers cannot mutate shared slices.
+func cloneIntPtr(p *int) *int {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
+// Clone returns a deep copy of Config so callers cannot mutate shared slices or pointer fields.
 func (c Config) Clone() Config {
 	out := c
 	out.Share.AuthorizedDisplayIDs = slices.Clone(c.Share.AuthorizedDisplayIDs)
 	out.Privacy.ExtraBlockedKeywords = slices.Clone(c.Privacy.ExtraBlockedKeywords)
+	out.Audio.PreRollMillis = cloneIntPtr(c.Audio.PreRollMillis)
+	out.Budget.IdleSleepSeconds = cloneIntPtr(c.Budget.IdleSleepSeconds)
+	out.Budget.IdleTimeoutMinutes = cloneIntPtr(c.Budget.IdleTimeoutMinutes)
 	return out
 }
 
@@ -523,7 +625,7 @@ func (c Config) Validate() error {
 		return fmt.Errorf("%w: got %d want %d", ErrUnsupportedSchemaVersion, c.SchemaVersion, CurrentSchemaVersion)
 	}
 	switch c.Provider.Active {
-	case ProviderMock, ProviderQwen, ProviderGemini, ProviderOpenAI, ProviderCustom:
+	case ProviderMock, ProviderQwen, ProviderGemini, ProviderOpenAI, ProviderDoubao, ProviderCustom:
 	default:
 		return fmt.Errorf("%w: unsupported provider %q", ErrInvalidConfig, c.Provider.Active)
 	}
@@ -541,8 +643,14 @@ func (c Config) Validate() error {
 	if err := validateShortIdentifier("openai_model", c.Provider.OpenAIModel, maxModelNameLen, c.Provider.Active == ProviderOpenAI); err != nil {
 		return err
 	}
+	if err := validateShortIdentifier("doubao_model", c.Provider.DoubaoModel, maxModelNameLen, false); err != nil {
+		return err
+	}
+	if err := validateShortIdentifier("doubao_voice", c.Provider.DoubaoVoice, maxModelNameLen, false); err != nil {
+		return err
+	}
 	switch c.Provider.CustomProtocol {
-	case "", CustomProtocolOpenAI, CustomProtocolAnthropic:
+	case "", CustomProtocolOpenAI, CustomProtocolOpenAIResponses, CustomProtocolAnthropic:
 	default:
 		return fmt.Errorf("%w: unsupported custom_protocol %q", ErrInvalidConfig, c.Provider.CustomProtocol)
 	}
@@ -600,7 +708,7 @@ func (c Config) Validate() error {
 
 	// Validate L3 General Planner LLM configuration.
 	switch c.Planner.Protocol {
-	case "", CustomProtocolOpenAI, CustomProtocolAnthropic:
+	case "", CustomProtocolOpenAI, CustomProtocolOpenAIResponses, CustomProtocolAnthropic:
 	default:
 		return fmt.Errorf("%w: unsupported planner.protocol %q", ErrInvalidConfig, c.Planner.Protocol)
 	}
@@ -647,6 +755,22 @@ func (c Config) Validate() error {
 	default:
 		return fmt.Errorf("%w: unsupported audio output_route %q", ErrInvalidConfig, c.Audio.OutputRoute)
 	}
+	if c.Audio.PreRollMillis != nil && (*c.Audio.PreRollMillis < 0 || *c.Audio.PreRollMillis > MaxPreRollMillis) {
+		return fmt.Errorf("%w: pre_roll_millis must be in [0, %d]", ErrInvalidConfig, MaxPreRollMillis)
+	}
+	switch c.Audio.TurnStyle {
+	case "", TurnStyleTutorPatient, TurnStyleConciseFast:
+	default:
+		return fmt.Errorf("%w: unsupported audio turn_style %q", ErrInvalidConfig, c.Audio.TurnStyle)
+	}
+	if strings.TrimSpace(c.Audio.TurnJudgeEndpoint) != "" {
+		if _, err := VerifyCustomHTTPEndpoint(c.Audio.TurnJudgeEndpoint); err != nil {
+			return fmt.Errorf("%w: audio.turn_judge_endpoint: %v", ErrDisallowedEndpoint, err)
+		}
+	}
+	if err := validateShortIdentifier("audio.turn_judge_model", c.Audio.TurnJudgeModel, maxModelNameLen, false); err != nil {
+		return err
+	}
 
 	if c.Privacy.MaxJPEGBytes < MinJPEGBytes || c.Privacy.MaxJPEGBytes > MaxJPEGBytesCeiling {
 		return fmt.Errorf("%w: max_jpeg_bytes must be in [%d, %d]", ErrInvalidConfig, MinJPEGBytes, MaxJPEGBytesCeiling)
@@ -673,6 +797,12 @@ func (c Config) Validate() error {
 	if c.Budget.HardCostLimitUSD > 0 && c.Budget.SoftCostWarningUSD > c.Budget.HardCostLimitUSD {
 		return fmt.Errorf("%w: soft_cost_warning_usd cannot exceed hard_cost_limit_usd", ErrInvalidConfig)
 	}
+	if c.Budget.IdleSleepSeconds != nil && (*c.Budget.IdleSleepSeconds < 0 || *c.Budget.IdleSleepSeconds > MaxIdleSleepSeconds) {
+		return fmt.Errorf("%w: idle_sleep_seconds must be in [0, %d]", ErrInvalidConfig, MaxIdleSleepSeconds)
+	}
+	if c.Budget.IdleTimeoutMinutes != nil && (*c.Budget.IdleTimeoutMinutes < 0 || *c.Budget.IdleTimeoutMinutes > MaxIdleTimeoutMinutes) {
+		return fmt.Errorf("%w: idle_timeout_minutes must be in [0, %d]", ErrInvalidConfig, MaxIdleTimeoutMinutes)
+	}
 
 	switch NormalizeLanguageCode(c.UI.Language) {
 	case "system", "zh", "en", "zh-TW", "ja", "de", "ko", "es", "fr":
@@ -689,6 +819,11 @@ func (c Config) Validate() error {
 	}
 	if c.UI.GentleMouseDeadZonePx < 0 || c.UI.GentleMouseDeadZonePx > MaxGentleMouseDeadZonePx {
 		return fmt.Errorf("%w: gentle_mouse_dead_zone_px must be in [0, %d]", ErrInvalidConfig, MaxGentleMouseDeadZonePx)
+	}
+	switch LiveBarDock(strings.ToLower(strings.TrimSpace(string(c.UI.LiveBarDock)))) {
+	case "", LiveBarDockTopCenter, LiveBarDockBottomCenter, LiveBarDockTopRight, LiveBarDockTopLeft:
+	default:
+		return fmt.Errorf("%w: unsupported live_bar_dock %q", ErrInvalidConfig, c.UI.LiveBarDock)
 	}
 
 	if err := c.LocalLLM.Validate(); err != nil {
@@ -748,6 +883,12 @@ func (p ProviderConfig) ActiveModel() string {
 			return DefaultOpenAIModel
 		}
 		return m
+	case ProviderDoubao:
+		m := strings.TrimSpace(p.DoubaoModel)
+		if m == "" {
+			return DefaultDoubaoModel
+		}
+		return m
 	case ProviderCustom:
 		return strings.TrimSpace(p.CustomModel)
 	case ProviderMock:
@@ -759,10 +900,14 @@ func (p ProviderConfig) ActiveModel() string {
 
 // EffectiveCustomProtocol returns the normalized custom HTTP wire protocol (defaulting to openai_compat).
 func (p ProviderConfig) EffectiveCustomProtocol() CustomProtocol {
-	if p.CustomProtocol == CustomProtocolAnthropic {
+	switch p.CustomProtocol {
+	case CustomProtocolAnthropic:
 		return CustomProtocolAnthropic
+	case CustomProtocolOpenAIResponses:
+		return CustomProtocolOpenAIResponses
+	default:
+		return CustomProtocolOpenAI
 	}
-	return CustomProtocolOpenAI
 }
 
 // EffectiveStrategy returns the normalized decision routing strategy.
@@ -865,10 +1010,14 @@ func (d DecisionConfig) KeyOptional() bool {
 
 // EffectiveProtocol returns the normalized Planner wire protocol (defaulting to openai_compat).
 func (p PlannerConfig) EffectiveProtocol() CustomProtocol {
-	if p.Protocol == CustomProtocolAnthropic {
+	switch p.Protocol {
+	case CustomProtocolAnthropic:
 		return CustomProtocolAnthropic
+	case CustomProtocolOpenAIResponses:
+		return CustomProtocolOpenAIResponses
+	default:
+		return CustomProtocolOpenAI
 	}
-	return CustomProtocolOpenAI
 }
 
 // ActiveSecretKey returns the OS Keychain slot for the independent general-purpose Planner LLM.
@@ -931,6 +1080,8 @@ func (p ProviderConfig) ActiveSecretKey() SecretKey {
 		return SecretKeyGeminiAPIKey
 	case ProviderOpenAI:
 		return SecretKeyOpenAIAPIKey
+	case ProviderDoubao:
+		return SecretKeyDoubaoAPIKey
 	case ProviderCustom:
 		return SecretKeyCustomAPIKey
 	default:
@@ -1037,6 +1188,11 @@ func ResolveVerifiedEndpoint(p ProviderConfig) (string, error) {
 			return "", err
 		}
 		return ep, nil
+	case ProviderDoubao:
+		if err := VerifyOfficialWSSEndpoint(EndpointDoubaoSeedRealtime); err != nil {
+			return "", err
+		}
+		return EndpointDoubaoSeedRealtime, nil
 	case ProviderCustom:
 		return VerifyCustomHTTPEndpoint(p.CustomBaseURL)
 	default:
@@ -1051,6 +1207,7 @@ var officialVerifiedHostPaths = map[string][]string{
 	"generativelanguage.googleapis.com": {GeminiLivePath},
 	"api.openai.com":                    {OpenAIRealtimePath, OpenAIResponsesWSPath},
 	"openrouter.ai":                     {OpenRouterRealtimePath},
+	"openspeech.bytedance.com":          {DoubaoSeedRealtimePath},
 }
 
 // IsLoopbackHost reports whether host refers exclusively to the local loopback interface

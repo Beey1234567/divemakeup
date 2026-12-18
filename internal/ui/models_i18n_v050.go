@@ -532,6 +532,100 @@ var v050Dict = map[string]locale8{
 		es: "Inicio rápido: 1) Pulsa Descargar abajo (instala motor + modelo) → 2) Inicia el motor local → 3) Usar como principal y Guardar.",
 		fr: "Démarrage rapide : 1) Téléchargez ci-dessous (moteur + modèle) → 2) Démarrez le moteur → 3) Définir en principal et Enregistrer.",
 	},
+	"more_presets": {
+		zh: "更多预设", tw: "更多預設", en: "More", ja: "もっと見る",
+		de: "Mehr", ko: "더 보기", es: "Más", fr: "Plus",
+	},
+	"less_presets": {
+		zh: "收起", tw: "收起", en: "Less", ja: "閉じる",
+		de: "Weniger", ko: "접기", es: "Menos", fr: "Moins",
+	},
+	"livebar_dock_label": {
+		zh: "悬浮条停靠位置", tw: "懸浮列停靠位置", en: "LiveBar Dock Position", ja: "LiveBar 表示位置",
+		de: "LiveBar-Position", ko: "LiveBar 도킹 위치", es: "Posición de LiveBar", fr: "Position de la LiveBar",
+	},
+	"dock_top_center": {
+		zh: "顶部居中", tw: "頂部置中", en: "Top Center", ja: "上部中央",
+		de: "Oben Mitte", ko: "상단 가운데", es: "Arriba centro", fr: "Haut centré",
+	},
+	"dock_bottom_center": {
+		zh: "底部居中", tw: "底部置中", en: "Bottom Center", ja: "下部中央",
+		de: "Unten Mitte", ko: "하단 가운데", es: "Abajo centro", fr: "Bas centré",
+	},
+	"dock_top_right": {
+		zh: "右上角", tw: "右上角", en: "Top Right", ja: "右上",
+		de: "Oben rechts", ko: "오른쪽 상단", es: "Arriba derecha", fr: "Haut droite",
+	},
+	"dock_top_left": {
+		zh: "左上角", tw: "左上角", en: "Top Left", ja: "左上",
+		de: "Oben links", ko: "왼쪽 상단", es: "Arriba izquierda", fr: "Haut gauche",
+	},
+	"provider_doubao_name": {
+		zh: "豆包实时语音", tw: "豆包即時語音", en: "Doubao Realtime", ja: "Doubao リアルタイム",
+		de: "Doubao Realtime", ko: "Doubao 실시간", es: "Doubao en vivo", fr: "Doubao temps réel",
+	},
+	"vendor_doubao": {
+		zh: "豆包实时语音（火山语音）", tw: "豆包即時語音（火山語音）", en: "Doubao Voice (openspeech)", ja: "Doubao 音声 (openspeech)",
+		de: "Doubao Voice (openspeech)", ko: "Doubao 음성 (openspeech)", es: "Doubao Voz (openspeech)", fr: "Doubao Voix (openspeech)",
+	},
+	"roles_doubao": {
+		zh: "仅用于主实时模型（Doubao-Seed-Realtime-1.0，与火山方舟密钥隔离）",
+		tw: "僅用於主即時模型（Doubao-Seed-Realtime-1.0，與火山方舟金鑰隔離）",
+		en: "Primary Realtime ONLY (Doubao-Seed-Realtime-1.0, isolated from Volcengine Ark)",
+		ja: "リアルタイム主モデル専用（Volcengine Ark キーとは分離）",
+		de: "Nur Primär-Echtzeitmodell (von Volcengine Ark isoliert)",
+		ko: "실시간 기본 모델 전용 (Volcengine Ark 키와 분리)",
+		es: "Solo modelo principal en tiempo real (aislado de Volcengine Ark)",
+		fr: "Modèle principal temps réel uniquement (isolé de Volcengine Ark)",
+	},
+	"vendor_volc_ark": {
+		zh: "火山方舟（Volcengine Ark）", tw: "火山方舟（Volcengine Ark）", en: "Volcengine Ark", ja: "Volcengine Ark",
+		de: "Volcengine Ark", ko: "Volcengine Ark", es: "Volcengine Ark", fr: "Volcengine Ark",
+	},
+	"roles_volc_ark": {
+		zh: "仅用于方舟自定义 / L3 规划模型（ark.cn-beijing.volces.com）",
+		tw: "僅用於方舟自訂 / L3 規劃模型（ark.cn-beijing.volces.com）",
+		en: "Custom / L3 Planner on ark.cn-beijing.volces.com ONLY",
+		ja: "カスタム / L3 プランナー専用（ark.cn-beijing.volces.com）",
+		de: "Nur für Custom / L3 Planer auf ark.cn-beijing.volces.com",
+		ko: "ark.cn-beijing.volces.com 커스텀 / L3 플래너 전용",
+		es: "Solo modelos personalizados / L3 en ark.cn-beijing.volces.com",
+		fr: "Modèles personnalisés / L3 sur ark.cn-beijing.volces.com uniquement",
+	},
+	"support_report_title": {
+		zh: "脱敏诊断报告", tw: "脫敏診斷報告", en: "Sanitized Diagnostics", ja: "匿名化診断レポート",
+		de: "Anonymisierte Diagnose", ko: "민감 정보 제외 진단 리포트", es: "Diagnóstico anonimizado", fr: "Diagnostic anonymisé",
+	},
+	"support_report_desc": {
+		zh: "仅包含版本、系统架构、权限状态与密钥槽是否存在（不含任何密钥、截图、聊天或自定义域名）。",
+		tw: "僅包含版本、系統架構、權限狀態與金鑰槽是否存在（不含任何金鑰、截圖、對話或自訂網域）。",
+		en: "Contains only version, OS/arch, permissions, and key-slot presence (zero secrets, screenshots, transcripts, or custom hosts).",
+		ja: "バージョン・OS/アーキテクチャ・権限状態・キー有無のみ含みます（キー・画面・会話・独自ホストは一切含まれません）。",
+		de: "Enthält nur Version, OS/Arch, Berechtigungen und Key-Slot-Status (keine Secrets, Screenshots, Texte oder Custom-Hosts).",
+		ko: "버전, OS/아키텍처, 권한 상태, 키 설정 여부만 포함됩니다 (키·스크린샷·대화·사용자 도메인 미포함).",
+		es: "Solo incluye versión, SO/arquitectura, permisos y estado de claves (cero secretos, capturas, textos ni hosts).",
+		fr: "Contient uniquement version, OS/arch, autorisations et état des clés (zéro secret, capture, texte ou hôte).",
+	},
+	"support_report_preview": {
+		zh: "预览报告", tw: "預覽報告", en: "Preview JSON", ja: "プレビュー",
+		de: "Vorschau", ko: "미리보기", es: "Vista previa", fr: "Aperçu JSON",
+	},
+	"support_report_hide": {
+		zh: "隐藏预览", tw: "隱藏預覽", en: "Hide Preview", ja: "閉じる",
+		de: "Ausblenden", ko: "미리보기 닫기", es: "Ocultar", fr: "Masquer",
+	},
+	"support_report_export": {
+		zh: "导出 JSON 报告", tw: "匯出 JSON 報告", en: "Export JSON Report", ja: "JSON レポート出力",
+		de: "JSON-Bericht exportieren", ko: "JSON 리포트 내보내기", es: "Exportar informe JSON", fr: "Exporter le rapport JSON",
+	},
+	"support_report_exported": {
+		zh: "已导出脱敏诊断报告：", tw: "已匯出脫敏診斷報告：", en: "Exported sanitized report: ", ja: "匿名化レポートを保存しました: ",
+		de: "Bericht exportiert: ", ko: "진단 리포트 저장 완료: ", es: "Informe exportado: ", fr: "Rapport exporté : ",
+	},
+	"protocol_openai_responses": {
+		zh: "Responses API", tw: "Responses API", en: "Responses API", ja: "Responses API",
+		de: "Responses API", ko: "Responses API", es: "Responses API", fr: "Responses API",
+	},
 }
 
 func v050Label(lang Language, key string) string {

@@ -23,6 +23,8 @@ const (
 	SecretKeyQwenAPIKey           SecretKey = "provider.qwen.api_key"
 	SecretKeyGeminiAPIKey         SecretKey = "provider.gemini.api_key"
 	SecretKeyOpenAIAPIKey         SecretKey = "provider.openai.api_key"
+	SecretKeyDoubaoAPIKey         SecretKey = "provider.doubao.api_key"   // Strictly openspeech.bytedance.com (Doubao Voice) ONLY.
+	SecretKeyVolcArkAPIKey        SecretKey = "provider.volc_ark.api_key" // Strictly ark.cn-beijing.volces.com (Volcengine Ark) ONLY.
 	SecretKeyDeepSeekAPIKey       SecretKey = "provider.deepseek.api_key"
 	SecretKeyAnthropicAPIKey      SecretKey = "provider.anthropic.api_key"
 	SecretKeyOpenRouterAPIKey     SecretKey = "provider.openrouter.api_key"
@@ -47,6 +49,8 @@ func (k SecretKey) Valid() bool {
 	case SecretKeyQwenAPIKey,
 		SecretKeyGeminiAPIKey,
 		SecretKeyOpenAIAPIKey,
+		SecretKeyDoubaoAPIKey,
+		SecretKeyVolcArkAPIKey,
 		SecretKeyDeepSeekAPIKey,
 		SecretKeyAnthropicAPIKey,
 		SecretKeyOpenRouterAPIKey,
@@ -212,6 +216,9 @@ func VendorFallbackSecretKeyForURL(rawURL string) SecretKey {
 		return SecretKeyGroqAPIKey
 	case "api.siliconflow.cn", "api.siliconflow.com":
 		return SecretKeySiliconFlowAPIKey
+	case "ark.cn-beijing.volces.com":
+		// Volcengine Ark LLM keys are strictly isolated from Doubao Voice openspeech.bytedance.com keys (Pi P0-2).
+		return SecretKeyVolcArkAPIKey
 	default:
 		return ""
 	}

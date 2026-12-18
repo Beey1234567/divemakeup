@@ -460,6 +460,7 @@ func (p *Provider) Capabilities() realtime.ProviderCapabilities {
 		SupportsResponseCancel:        true,
 		SupportsAudioTruncate:         false,
 		SupportsTextTurn:              true,
+		UserTranscriptCap:             realtime.UserTranscriptStreamingPartial,
 		MaxImageBase64Bytes:           MaxImageBase64Bytes,
 		TargetMicSampleRate:           InputSampleRateHz,
 		OutputSampleRate:              OutputSampleRateHz,
@@ -2730,8 +2731,29 @@ func (p *Provider) handleServerContent(inst *connInstance, sc *serverContentPayl
 	}
 
 	t := p.activeTurn
-	if t == nil || (!t.activityEndSent && t.phase != phaseGenerating) || t.epoch <= p.maxRevokedEpoch || t.seq <= p.invalidatedTurnSeq {
+	if t == nil || t.epoch <= p.maxRevokedEpoch || t.seq <= p.invalidatedTurnSeq {
 		p.mu.Unlock()
+		return
+	}
+	// Handle user-side inputTranscription while uploading (before activityEndSent) OR during generation
+	// without advancing phase prematurely or mixing it with assistant EventTranscriptDelta (v0.5.1 Batch 1.5).
+	if !t.activityEndSent && t.phase != phaseGenerating {
+		userTxt := ""
+		if sc.InputTranscription != nil {
+			userTxt = sc.InputTranscription.Text
+		}
+		sid, ep, tid, tSeq := t.sessionID, t.epoch, t.turnID, t.seq
+		p.mu.Unlock()
+		if userTxt != "" {
+			p.emitBestEffort(realtime.Event{
+				Kind:       realtime.EventUserTranscript,
+				SessionID:  sid,
+				Epoch:      ep,
+				TurnID:     tid,
+				ResponseID: fmt.Sprintf("gem-g%d-t%d", inst.gen, tSeq),
+				Text:       userTxt,
+			})
+		}
 		return
 	}
 	t.phase = phaseGenerating
@@ -2790,7 +2812,19 @@ func (p *Provider) handleServerContent(inst *connInstance, sc *serverContentPayl
 		return
 	}
 
-	// 2. Output audio transcription deltas.
+	// 2a. Read-only user input audio transcription (untrusted subtitle only; never routed to TTS/logs/approval).
+	if sc.InputTranscription != nil && sc.InputTranscription.Text != "" {
+		p.emitBestEffort(realtime.Event{
+			Kind:       realtime.EventUserTranscript,
+			SessionID:  sid,
+			Epoch:      ep,
+			TurnID:     tid,
+			ResponseID: respID,
+			Text:       sc.InputTranscription.Text,
+		})
+	}
+
+	// 2b. Output audio transcription deltas.
 	if sc.OutputTranscription != nil && sc.OutputTranscription.Text != "" {
 		p.mu.Lock()
 		if p.activeTurn == t {

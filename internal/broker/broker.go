@@ -35,6 +35,13 @@ const (
 	maxActionTextBytes          = 4096
 	maxScrollDelta              = 10000.0
 	maxCoordAbs                 = 1_000_000.0
+
+	// DefaultPostApprovalFocusWait is the bounded one-shot wait for the target window to regain
+	// OS focus after the isolated approval window dismisses (v0.5.1 Batch 1.1).
+	DefaultPostApprovalFocusWait = 400 * time.Millisecond
+	// MaxPostApprovalFocusWait is the hard upper bound on post-approval target focus recovery.
+	MaxPostApprovalFocusWait = 400 * time.Millisecond
+	postApprovalPollInterval = 25 * time.Millisecond
 )
 
 var (
@@ -187,6 +194,7 @@ type SafetyBroker struct {
 	verifier               TargetVerifier
 	patchSampler           PatchSampler
 	preDispatchSettleDelay time.Duration
+	postApprovalFocusWait  time.Duration
 	approvalSink           func(ApprovalPrompt)
 	onChallengesEmpty      func()
 	telemetry              *telemetry.Recorder
@@ -239,6 +247,7 @@ type Config struct {
 	Verifier               TargetVerifier
 	PatchSampler           PatchSampler
 	PreDispatchSettleDelay time.Duration // Clamped <= MaxPreDispatchSettleDelay (150ms); waits BEFORE final sample (Codex P0-2).
+	PostApprovalFocusWait  time.Duration // Clamped <= MaxPostApprovalFocusWait (400ms); bounded one-shot focus recovery after approval dismissal.
 	ApprovalSink           func(ApprovalPrompt)
 	OnChallengesEmpty      func() // Invoked whenever pending approval challenges become empty (Codex P1-22).
 	Telemetry              *telemetry.Recorder
@@ -300,6 +309,13 @@ func NewSafetyBroker(cfg Config) (*SafetyBroker, error) {
 	if settleDelay > MaxPreDispatchSettleDelay {
 		settleDelay = MaxPreDispatchSettleDelay
 	}
+	focusWait := cfg.PostApprovalFocusWait
+	if focusWait < 0 {
+		focusWait = 0
+	}
+	if focusWait > MaxPostApprovalFocusWait {
+		focusWait = MaxPostApprovalFocusWait
+	}
 
 	b := &SafetyBroker{
 		sessionID:              cfg.SessionID,
@@ -311,6 +327,7 @@ func NewSafetyBroker(cfg Config) (*SafetyBroker, error) {
 		verifier:               cfg.Verifier,
 		patchSampler:           cfg.PatchSampler,
 		preDispatchSettleDelay: settleDelay,
+		postApprovalFocusWait:  focusWait,
 		approvalSink:           cfg.ApprovalSink,
 		onChallengesEmpty:      cfg.OnChallengesEmpty,
 		telemetry:              cfg.Telemetry,
@@ -810,6 +827,10 @@ func (b *SafetyBroker) proposeInternal(ctx context.Context, rawProposal domain.A
 	if err != nil {
 		return failReserved(err.Error(), err)
 	}
+	// Stamp broker-authoritative verified target PID BEFORE mintChallenge so the approval digest
+	// and OS executor share the exact verified process identity (v0.5.1 Batch 1.2 & Batch 3.2).
+	targetWin := resolvedTargetWindow(proposal, obs)
+	proposal.Action.TargetPID = targetWin.PID
 
 	riskEval := decision.EvaluateRiskFailClosed(
 		ctx,
@@ -857,7 +878,7 @@ func (b *SafetyBroker) proposeInternal(ctx context.Context, rawProposal domain.A
 	if b.approvalPolicy != nil {
 		tier = b.approvalPolicy.Tier()
 	}
-	floorVerdict := ClassifyActionFloor(proposal.Action, obs.ActiveWindow, tier, b.webTaint != nil && b.webTaint.IsTainted())
+	floorVerdict := ClassifyActionFloor(proposal.Action, targetWin, tier, b.webTaint != nil && b.webTaint.IsTainted())
 	if floorVerdict.EffectiveRisk > riskEval.EffectiveRisk {
 		riskEval.EffectiveRisk = floorVerdict.EffectiveRisk
 		riskEval.Reason = floorVerdict.Reason
@@ -876,7 +897,7 @@ func (b *SafetyBroker) proposeInternal(ctx context.Context, rawProposal domain.A
 		}
 
 		target := approvalTarget{
-			Window:          obs.ActiveWindow,
+			Window:          targetWin,
 			DisplayRevision: obs.DisplayRevision,
 			TargetRevision:  obs.TargetRevision,
 			RegionDigest:    obs.TargetRegionDigest,
@@ -901,13 +922,13 @@ func (b *SafetyBroker) proposeInternal(ctx context.Context, rawProposal domain.A
 	}
 
 	directTarget := approvalTarget{
-		Window:          obs.ActiveWindow,
+		Window:          targetWin,
 		DisplayRevision: obs.DisplayRevision,
 		TargetRevision:  obs.TargetRevision,
 		RegionDigest:    obs.TargetRegionDigest,
 		BeforeFrame:     beforeFrame,
 	}
-	return b.dispatch(ctx, proposal, &directTarget, policyRev, leaseGen, irreversible)
+	return b.dispatch(ctx, proposal, &directTarget, policyRev, leaseGen, irreversible, false)
 }
 
 // SubmitApproval processes an approval response strictly from an IPC-verified RoleApproval process,
@@ -1000,7 +1021,7 @@ func (b *SafetyBroker) SubmitApproval(ctx context.Context, approver ipc.Verified
 
 	// Pre-dispatch re-verification happens INSIDE dispatchMu right before OS Execute (Pi P0-1)
 	// so window/visual/UIPI drift during review OR while waiting on dispatchMu fails closed.
-	return b.dispatch(ctx, ch.proposal, &ch.target, ch.policyRevision, ch.leaseGen, ch.irreversible)
+	return b.dispatch(ctx, ch.proposal, &ch.target, ch.policyRevision, ch.leaseGen, ch.irreversible, true)
 }
 
 func (b *SafetyBroker) checkGlobalGates(proposal domain.ActionProposal) error {
@@ -1049,17 +1070,50 @@ func (b *SafetyBroker) verifyTarget(ctx context.Context, proposal domain.ActionP
 	if obs.SelfPolluted {
 		return domain.ObservationSnapshot{}, fmt.Errorf("%w: capture self-polluted by own overlay", ErrTargetVerification)
 	}
-	if obs.ActiveWindow.WindowID == "" || obs.ActiveWindow.PID <= 0 || obs.ActiveWindow.ProcessStartUnixNano <= 0 {
-		return domain.ObservationSnapshot{}, fmt.Errorf("%w: incomplete active window identity", ErrTargetVerification)
-	}
 	if obs.ActiveWindow.IsSecureInput || obs.ActiveWindow.SensitiveApp {
 		return domain.ObservationSnapshot{}, fmt.Errorf("%w: active target is secure input or sensitive app", ErrTargetVerification)
 	}
-	if obs.ActiveWindow.Integrity == domain.IntegrityUnknown || obs.ActiveWindow.Integrity >= domain.IntegrityHigh {
-		return domain.ObservationSnapshot{}, fmt.Errorf("%w: unknown or elevated UIPI window cannot be driven", ErrTargetVerification)
-	}
 	if obs.TopModalWindow != nil && obs.TopModalWindow.IsModal {
 		return domain.ObservationSnapshot{}, fmt.Errorf("%w: unexpected modal window occluding target", ErrTargetVerification)
+	}
+	if proposal.Action.Kind == domain.ActionFocusWindow {
+		// Dedicated ActionFocusWindow verification branch (v0.5.1 Batch 3.2):
+		// validates exact target WindowID + PID + ProcessStartUnixNano + non-sensitive + non-elevated
+		// without requiring the target window to ALREADY be foreground.
+		targetWin := resolvedTargetWindow(proposal, obs)
+		if targetWin.WindowID == "" || targetWin.PID <= 0 || targetWin.ProcessStartUnixNano <= 0 {
+			return domain.ObservationSnapshot{}, fmt.Errorf("%w: incomplete focus target window identity", ErrTargetVerification)
+		}
+		if targetWin.IsSecureInput || targetWin.SensitiveApp {
+			return domain.ObservationSnapshot{}, fmt.Errorf("%w: focus target is secure input or sensitive app", ErrTargetVerification)
+		}
+		if targetWin.Integrity == domain.IntegrityUnknown || targetWin.Integrity >= domain.IntegrityHigh {
+			return domain.ObservationSnapshot{}, fmt.Errorf("%w: unknown or elevated UIPI focus target cannot be driven", ErrTargetVerification)
+		}
+		if targetWin.WindowID != proposal.Action.TargetWindowID {
+			return domain.ObservationSnapshot{}, fmt.Errorf("%w: focus target window does not match requested target window", ErrTargetVerification)
+		}
+		if proposal.DisplayRevision != 0 && obs.DisplayRevision != proposal.DisplayRevision {
+			return domain.ObservationSnapshot{}, fmt.Errorf("%w: display topology revision changed", ErrTargetVerification)
+		}
+		if proposal.TargetRevision != 0 && obs.TargetRevision != proposal.TargetRevision {
+			return domain.ObservationSnapshot{}, fmt.Errorf("%w: target window revision changed", ErrTargetVerification)
+		}
+		if expected != nil {
+			if !expected.Window.SameInstance(targetWin) {
+				return domain.ObservationSnapshot{}, fmt.Errorf("%w: focus target window instance changed before dispatch", ErrTargetVerification)
+			}
+			if obs.DisplayRevision != expected.DisplayRevision || obs.TargetRevision != expected.TargetRevision {
+				return domain.ObservationSnapshot{}, fmt.Errorf("%w: target display/revision drifted before dispatch", ErrTargetVerification)
+			}
+		}
+		return obs, nil
+	}
+	if obs.ActiveWindow.WindowID == "" || obs.ActiveWindow.PID <= 0 || obs.ActiveWindow.ProcessStartUnixNano <= 0 {
+		return domain.ObservationSnapshot{}, fmt.Errorf("%w: incomplete active window identity", ErrTargetVerification)
+	}
+	if obs.ActiveWindow.Integrity == domain.IntegrityUnknown || obs.ActiveWindow.Integrity >= domain.IntegrityHigh {
+		return domain.ObservationSnapshot{}, fmt.Errorf("%w: unknown or elevated UIPI window cannot be driven", ErrTargetVerification)
 	}
 	if proposal.Action.TargetWindowID != "" && obs.ActiveWindow.WindowID != proposal.Action.TargetWindowID {
 		return domain.ObservationSnapshot{}, fmt.Errorf("%w: active window does not match requested target window", ErrTargetVerification)
@@ -1136,7 +1190,7 @@ func (b *SafetyBroker) FailPendingChallenges(reason string) int {
 	return count
 }
 
-func (b *SafetyBroker) dispatch(ctx context.Context, proposal domain.ActionProposal, expected *approvalTarget, policyRev, leaseGen uint64, irreversible bool) (domain.ActionResult, error) {
+func (b *SafetyBroker) dispatch(ctx context.Context, proposal domain.ActionProposal, expected *approvalTarget, policyRev, leaseGen uint64, irreversible bool, fromApproval bool) (domain.ActionResult, error) {
 	b.dispatchMu.Lock()
 	defer b.dispatchMu.Unlock()
 
@@ -1156,6 +1210,15 @@ func (b *SafetyBroker) dispatch(ctx context.Context, proposal domain.ActionPropo
 	}
 	if policyRev != b.policyRevision.Load() {
 		return failDispatch("policy revision changed before dispatch", ErrInvalidApproval)
+	}
+
+	// v0.5.1 Batch 1.1: One-shot, non-renewable bounded focus recovery wait strictly AFTER isolated
+	// approval dismissal so the OS has <=400ms to restore foreground focus to expected.Window without
+	// ever weakening takeover/watcher.go or injecting any OS events during the wait.
+	if fromApproval && expected != nil && b.postApprovalFocusWait > 0 && proposal.Action.Kind != domain.ActionRelease {
+		if err := b.waitForPostApprovalFocus(ctx, proposal, expected, policyRev, leaseGen); err != nil {
+			return failDispatch(fmt.Sprintf("post-approval focus recovery failed: %v", err), err)
+		}
 	}
 
 	// Authoritative pre-dispatch target verification INSIDE dispatchMu right before OS submission
@@ -1559,12 +1622,103 @@ func canonicalApprovalSummary(act domain.Action, target domain.WindowIdentity) s
 		base += " [HOLD]"
 	}
 	if note := strings.TrimSpace(telemetry.RedactString(act.Summary)); note != "" {
-		if len(note) > 80 {
-			note = note[:80] + "..."
-		}
+		note = truncateUTF8Runes(note, 80, 240)
 		base += fmt.Sprintf(" (proposer note: %s)", note)
 	}
 	return base
+}
+
+// truncateUTF8Runes sanitizes invalid UTF-8 sequences and truncates safely at a UTF-8 rune
+// boundary while enforcing a hard byte ceiling against oversized multi-byte inputs (v0.5.1 Batch 1.6).
+func truncateUTF8Runes(s string, maxRunes, maxBytes int) string {
+	clean := strings.ToValidUTF8(s, "")
+	if maxRunes <= 0 || maxBytes <= 0 {
+		return ""
+	}
+	runes := 0
+	lastGood := 0
+	truncated := false
+	for idx, r := range clean {
+		rLen := utf8.RuneLen(r)
+		if runes+1 > maxRunes || idx+rLen > maxBytes {
+			truncated = true
+			break
+		}
+		runes++
+		lastGood = idx + rLen
+	}
+	if !truncated {
+		return clean
+	}
+	return clean[:lastGood] + "..."
+}
+
+// isTransientFocusMismatchErr identifies strictly transient focus-handoff errors right after the
+// approval window dismisses (foreground briefly empty or still switching back to expected.Window).
+// Hard security violations (sensitive app, secure input, elevated UIPI, self-pollution, or visual drift)
+// NEVER retry and fail closed immediately.
+func isTransientFocusMismatchErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "incomplete active window identity") ||
+		strings.Contains(msg, "target window instance changed before dispatch") ||
+		strings.Contains(msg, "active window does not match requested target window")
+}
+
+func (b *SafetyBroker) waitForPostApprovalFocus(
+	ctx context.Context,
+	proposal domain.ActionProposal,
+	expected *approvalTarget,
+	policyRev, leaseGen uint64,
+) error {
+	waitCtx, waitCancel := context.WithTimeout(ctx, b.postApprovalFocusWait)
+	b.cancelMu.Lock()
+	if b.draining.Load() || b.stopping.Load() || !b.monitorHealthy.Load() || !b.epochs.IsValid(proposal.Epoch) {
+		b.cancelMu.Unlock()
+		waitCancel()
+		return ErrStaleEpoch
+	}
+	b.inflightCancel = waitCancel
+	b.inflightActionID = proposal.ActionID
+	b.inflightLeaseGen = leaseGen
+	b.cancelMu.Unlock()
+	defer func() {
+		b.clearInflightCancel()
+		waitCancel()
+	}()
+
+	var lastErr error
+	for {
+		if err := b.checkGlobalGates(proposal); err != nil {
+			return err
+		}
+		if policyRev != b.policyRevision.Load() {
+			return ErrInvalidApproval
+		}
+		if err := waitCtx.Err(); err != nil {
+			if lastErr != nil {
+				return lastErr
+			}
+			return fmt.Errorf("%w: %v", ErrTargetVerification, err)
+		}
+		_, err := b.verifyTarget(waitCtx, proposal, expected)
+		if err == nil {
+			return nil
+		}
+		if !isTransientFocusMismatchErr(err) {
+			return err
+		}
+		lastErr = err
+		timer := time.NewTimer(postApprovalPollInterval)
+		select {
+		case <-waitCtx.Done():
+			timer.Stop()
+			return lastErr
+		case <-timer.C:
+		}
+	}
 }
 
 func (b *SafetyBroker) pruneExpiredChallengesLocked(now time.Time) {
@@ -1687,7 +1841,20 @@ func finiteFloat(v float64) bool {
 	return !math.IsNaN(v) && !math.IsInf(v, 0)
 }
 
+func resolvedTargetWindow(proposal domain.ActionProposal, obs domain.ObservationSnapshot) domain.WindowIdentity {
+	if proposal.Action.Kind == domain.ActionFocusWindow && obs.FocusTargetWindow != nil {
+		return *obs.FocusTargetWindow
+	}
+	return obs.ActiveWindow
+}
+
 func validateActionSyntax(a domain.Action) error {
+	if a.TargetPID != 0 {
+		return fmt.Errorf("%w: proposer must not set target_pid", ErrUnsupportedAction)
+	}
+	if a.Kind == domain.ActionFocusWindow && strings.TrimSpace(a.TargetWindowID) == "" {
+		return fmt.Errorf("%w: focus_window requires target_window_id", ErrUnsupportedAction)
+	}
 	if !finiteFloat(a.TargetPoint.X) || !finiteFloat(a.TargetPoint.Y) ||
 		!finiteFloat(a.EndPoint.X) || !finiteFloat(a.EndPoint.Y) ||
 		!finiteFloat(a.DeltaX) || !finiteFloat(a.DeltaY) {

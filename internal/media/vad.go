@@ -281,11 +281,13 @@ func (v *EnergyVAD) ProcessRMS(epoch uint64, rms float64) VADDecision {
 // EchoGateConfig configures playback-aware hands-free microphone gating.
 // Reuses PlaybackClock's DefaultEchoTailSuppression (180ms) as the single timing source of truth.
 type EchoGateConfig struct {
-	Route               AudioOutputRoute // Default AudioRouteUnknown (conservative speaker gating).
-	BargeInRMSThreshold float64          // High-energy near-field speech floor to break through speaker gating (default 0.22).
-	BargeInNoiseMult    float64          // Multiple above adaptive noise floor required for barge-in (default 6.0).
-	BargeInMinFrames    int              // Consecutive loud frames required for speaker barge-in (default 3 = 60ms).
-	VAD                 EnergyVADConfig
+	Route                        AudioOutputRoute // Default AudioRouteUnknown (conservative speaker gating).
+	BargeInRMSThreshold          float64          // High-energy near-field speech floor to break through speaker gating (default 0.22).
+	BargeInNoiseMult             float64          // Multiple above adaptive noise floor required for barge-in (default 6.0).
+	BargeInMinFrames             int              // Consecutive loud frames required for speaker barge-in (default 3 = 60ms).
+	PlaybackRef                  *PlaybackReference
+	EnableExperimentalEchoFilter bool // Experimental opt-in (default false; conservative EchoGate remains default).
+	VAD                          EnergyVADConfig
 }
 
 // DefaultEchoGateConfig returns conservative speaker-safe defaults with deliberate high-energy barge-in.
@@ -302,11 +304,14 @@ func DefaultEchoGateConfig() EchoGateConfig {
 // EchoGateDecision reports whether a captured 20ms microphone frame should be suppressed, forwarded
 // as normal hands-free speech, or treated as an explicit high-energy barge-in during playback.
 type EchoGateDecision struct {
-	Suppressed      bool
-	BargeInOverride bool
-	EchoWindowOpen  bool
-	Route           AudioOutputRoute
-	VAD             VADDecision
+	Suppressed        bool
+	BargeInOverride   bool
+	EchoWindowOpen    bool
+	EchoFilterActive  bool
+	EchoSuppressionDB float64
+	FilteredPCM16     []byte
+	Route             AudioOutputRoute
+	VAD               VADDecision
 }
 
 // EchoGate pairs PlaybackClock (with its unified 180ms DefaultEchoTailSuppression tail) and
@@ -315,6 +320,8 @@ type EchoGate struct {
 	mu          sync.Mutex
 	clock       *PlaybackClock
 	vad         *EnergyVAD
+	ref         *PlaybackReference
+	expFilter   *CorrelatedEchoFilter
 	epoch       uint64
 	route       AudioOutputRoute
 	bargeThresh float64
@@ -339,9 +346,15 @@ func NewEchoGate(initialEpoch uint64, clk *PlaybackClock, cfg EchoGateConfig) *E
 	if cfg.BargeInMinFrames <= 0 {
 		cfg.BargeInMinFrames = def.BargeInMinFrames
 	}
+	var expFilter *CorrelatedEchoFilter
+	if cfg.EnableExperimentalEchoFilter && cfg.PlaybackRef != nil {
+		expFilter = NewCorrelatedEchoFilter()
+	}
 	return &EchoGate{
 		clock:       clk,
 		vad:         NewEnergyVAD(initialEpoch, cfg.VAD),
+		ref:         cfg.PlaybackRef,
+		expFilter:   expFilter,
 		epoch:       initialEpoch,
 		route:       route,
 		bargeThresh: cfg.BargeInRMSThreshold,
@@ -394,10 +407,36 @@ func (g *EchoGate) Reset(newEpoch uint64) {
 	g.vad.Reset(ep)
 }
 
-// ProcessFrame evaluates one 20ms PCM16LE mic frame against PlaybackClock's echo window
-// (audible playback + DefaultEchoTailSuppression = 180ms) and EnergyVAD.
+// ProcessFrame evaluates one 20ms PCM16LE mic frame against PlaybackClock's echo window,
+// optional experimental CorrelatedEchoFilter, and EnergyVAD under a single serialized lock (Codex P1-4).
 func (g *EchoGate) ProcessFrame(epoch uint64, pcm16 []byte) EchoGateDecision {
-	return g.ProcessRMS(epoch, PCM16RMSLevel(pcm16))
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	if epoch == 0 || epoch != g.epoch {
+		return EchoGateDecision{Suppressed: true, Route: g.route}
+	}
+	echoSuppressed := g.clock.IsEchoSuppressed()
+	effectivePCM := pcm16
+	rms := PCM16RMSLevel(pcm16)
+	filterActive := false
+	suppDB := 0.0
+
+	if echoSuppressed && g.route != AudioRouteHeadphones && g.expFilter != nil && g.ref != nil {
+		fRes := g.expFilter.Process(pcm16, g.ref)
+		if fRes.Active && !fRes.Bypassed {
+			effectivePCM = fRes.FilteredPCM16
+			rms = fRes.ResidualRMS
+			filterActive = true
+			suppDB = fRes.SuppressionDB
+		}
+	}
+
+	dec := g.processRMSLocked(epoch, rms, echoSuppressed)
+	dec.FilteredPCM16 = effectivePCM
+	dec.EchoFilterActive = filterActive
+	dec.EchoSuppressionDB = suppDB
+	return dec
 }
 
 // ProcessRMS evaluates one frame's RMS level against PlaybackClock and EnergyVAD.
@@ -408,11 +447,13 @@ func (g *EchoGate) ProcessRMS(epoch uint64, rms float64) EchoGateDecision {
 	if epoch == 0 || epoch != g.epoch {
 		return EchoGateDecision{Suppressed: true, Route: g.route}
 	}
+	return g.processRMSLocked(epoch, rms, g.clock.IsEchoSuppressed())
+}
+
+func (g *EchoGate) processRMSLocked(epoch uint64, rms float64, echoSuppressed bool) EchoGateDecision {
 	if math.IsNaN(rms) || math.IsInf(rms, 0) || rms < 0 {
 		rms = 0
 	}
-
-	echoSuppressed := g.clock.IsEchoSuppressed()
 
 	// Explicit user opt-in headphones: full-duplex hands-free without speaker suppression.
 	if g.route == AudioRouteHeadphones {

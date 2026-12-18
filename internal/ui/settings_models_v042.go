@@ -74,6 +74,8 @@ var allTrackedDraftSecretKeys = []config.SecretKey{
 	config.SecretKeyQwenAPIKey,
 	config.SecretKeyGeminiAPIKey,
 	config.SecretKeyOpenAIAPIKey,
+	config.SecretKeyDoubaoAPIKey,
+	config.SecretKeyVolcArkAPIKey,
 	config.SecretKeyDeepSeekAPIKey,
 	config.SecretKeyAnthropicAPIKey,
 	config.SecretKeyOpenRouterAPIKey,
@@ -105,6 +107,8 @@ var canonicalVendorVaultEntries = []vendorVaultEntry{
 	{Key: config.SecretKeyQwenAPIKey, Icon: iconQwenMark, Tint: tokAccentSoft, Fg: tokAccent, ID: "vendor_qwen", Roles: "roles_qwen", FreeTier: true},
 	{Key: config.SecretKeyGeminiAPIKey, Icon: iconSparkles, Tint: tokAccentSoft, Fg: tokAccentStrong, ID: "vendor_gemini", Roles: "roles_gemini", FreeTier: true},
 	{Key: config.SecretKeyOpenAIAPIKey, Icon: iconCpu, Tint: tokAccentSoft, Fg: tokAccent, ID: "vendor_openai", Roles: "roles_openai"},
+	{Key: config.SecretKeyDoubaoAPIKey, Icon: iconSparkles, Tint: tokAccentSoft, Fg: tokAccentStrong, ID: "vendor_doubao", Roles: "roles_doubao"},
+	{Key: config.SecretKeyVolcArkAPIKey, Icon: iconGlobe, Tint: tokAccentSoft, Fg: tokAccent, ID: "vendor_volc_ark", Roles: "roles_volc_ark"},
 	{Key: config.SecretKeyDeepSeekAPIKey, Icon: iconLayers, Tint: tokAccentSoft, Fg: tokAccent, ID: "vendor_deepseek", Roles: "roles_deepseek"},
 	{Key: config.SecretKeyAnthropicAPIKey, Icon: iconSparkles, Tint: tokAccentSoft, Fg: tokAccentStrong, ID: "vendor_anthropic", Roles: "roles_anthropic"},
 	{Key: config.SecretKeyOpenRouterAPIKey, Icon: iconGlobe, Tint: tokAccentSoft, Fg: tokAccent, ID: "vendor_openrouter", Roles: "roles_openrouter", FreeTier: true},
@@ -151,6 +155,8 @@ func secretKeyForProvider(p config.ProviderID) config.SecretKey {
 		return config.SecretKeyGeminiAPIKey
 	case config.ProviderOpenAI:
 		return config.SecretKeyOpenAIAPIKey
+	case config.ProviderDoubao:
+		return config.SecretKeyDoubaoAPIKey
 	case config.ProviderCustom:
 		return config.SecretKeyCustomAPIKey
 	default:
@@ -1138,9 +1144,9 @@ func renderModelsTabV042(ctx *ui.Context, state *SettingsState, c Copy, openURL 
 			case ModelsSubPlanner:
 				renderPlannerDetailPane(ctx, state, lang, c)
 			case ModelsSubGrounding:
-				renderGroundingDetailPane(state, lang, c)
+				renderGroundingDetailPane(ctx, state, lang, c)
 			case ModelsSubSpeech:
-				renderSpeechDetailPane(state, lang, c)
+				renderSpeechDetailPane(ctx, state, lang, c)
 			case ModelsSubLocalEngine:
 				renderLocalEngineDetailPane(ctx, state, lang, c)
 			case ModelsSubKeys:
@@ -1472,6 +1478,8 @@ func primaryActiveModelSummary(st *SettingsState, c Copy) string {
 		return defaultIfEmpty(signalStr(st.GeminiModel), config.DefaultGeminiModel)
 	case config.ProviderOpenAI:
 		return defaultIfEmpty(signalStr(st.OpenAIModel), config.DefaultOpenAIModel)
+	case config.ProviderDoubao:
+		return "Doubao-Seed-Realtime-1.0 (" + defaultIfEmpty(signalStr(st.DoubaoModel), config.DefaultDoubaoModel) + ")"
 	case config.ProviderCustom:
 		return defaultIfEmpty(signalStr(st.CustomModel), config.DefaultCustomModel)
 	default:
@@ -1506,14 +1514,14 @@ func decisionActiveModelSummary(st *SettingsState) string {
 // Detail Pane 1: Primary Model (REQUIRED)
 // ============================================================================
 func renderPrimaryDetailPane(ctx *ui.Context, state *SettingsState, lang Language, c Copy) {
-	ui.Column().Style(styleCard, s.Padding(s.Pad(12, 15)), s.Gap(7)).Children(func() {
+	ui.Column().Style(styleCard, s.Padding(s.Pad(10, 14)), s.Gap(6)).Children(func() {
 		// Header with explicit REQUIRED badge
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 			ui.Text(v050Label(lang, "rail_primary")).Style(s.FontSize(15), s.FontWeight(s.Semibold), s.TextColor(tokInkPrimary))
 			renderTinyBadge(v050Label(lang, "badge_required"), "required")
 			ui.Spacer()
 		})
-		ui.Text(v050Label(lang, "primary_desc")).Style(s.FontSize(11.5), s.TextColor(tokInkMuted))
+		ui.Text(v050Label(lang, "primary_desc")).Style(s.FontSize(11), s.TextColor(tokInkMuted))
 
 		// Provider selection cards (5 choices)
 		activeProv := config.ProviderID(signalStr(state.Provider))
@@ -1526,6 +1534,7 @@ func renderPrimaryDetailPane(ctx *ui.Context, state *SettingsState, lang Languag
 			{config.ProviderQwen, c.ProviderQwenName, "qwen3.8-omni"},
 			{config.ProviderGemini, c.ProviderGeminiName, "gemini-4-live"},
 			{config.ProviderOpenAI, c.ProviderOpenAIName, "gpt-realtime-2.1"},
+			{config.ProviderDoubao, v050Label(lang, "provider_doubao_name"), "1.3.0.0"},
 			{config.ProviderCustom, c.ProviderCustomName, "DeepSeek / Claude / Local"},
 			{config.ProviderMock, c.ProviderMockName, c.ProviderOfflineNote},
 		}
@@ -1600,23 +1609,63 @@ func renderPrimaryDetailPane(ctx *ui.Context, state *SettingsState, lang Languag
 				"gpt-realtime-2.1-mini",
 				"gpt-live-1.1",
 			})
+		case config.ProviderDoubao:
+			renderModelVersionWithChips(c.SettingsModelVersion, state.DoubaoModel, config.DefaultDoubaoModel, []string{
+				"1.3.0.0",
+			})
+			if state.DoubaoVoice != nil {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+					ui.Text(modelsV042Label(lang, "field_voice")).Style(styleBodyLabel)
+					ui.TextInput(state.DoubaoVoice).Placeholder(config.DefaultDoubaoVoice).Style(ccInputStyle, s.Grow(1)).Label("Doubao · " + modelsV042Label(lang, "field_voice"))
+				})
+			}
 		case config.ProviderCustom:
-			ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+			ui.Dynamic(func() {
 				curURL := strings.TrimRight(strings.TrimSpace(signalStr(state.CustomBaseURL)), "/")
 				curMod := strings.TrimSpace(signalStr(state.CustomModel))
-				ui.Row().Style(s.Wrap(true), s.Gap(5)).Children(func() {
-					for _, pr := range CustomModelPresets(c) {
+				allPresets := CustomModelPresets(c)
+				expanded := state.ShowMoreCustomPresets != nil && state.ShowMoreCustomPresets.Get()
+				const collapsedLimit = 4
+				visible := allPresets
+				hiddenCount := 0
+				if !expanded && len(allPresets) > collapsedLimit {
+					visible = make([]CustomModelPreset, 0, collapsedLimit+1)
+					visible = append(visible, allPresets[:collapsedLimit]...)
+					// Always surface the currently selected preset if it lives beyond the first 4.
+					for _, pr := range allPresets[collapsedLimit:] {
+						if strings.EqualFold(curURL, pr.BaseURL) && strings.EqualFold(curMod, pr.Model) {
+							visible = append(visible, pr)
+						} else {
+							hiddenCount++
+						}
+					}
+				}
+				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(4)).Children(func() {
+					for _, pr := range visible {
 						p := pr
 						sel := strings.EqualFold(curURL, p.BaseURL) && strings.EqualFold(curMod, p.Model)
 						renderCompactChip(p.Label, sel, func() {
 							state.ApplyCustomPreset(p)
 						})
 					}
+					if state.ShowMoreCustomPresets != nil && len(allPresets) > collapsedLimit {
+						if !expanded && hiddenCount > 0 {
+							toggleLbl := fmt.Sprintf("%s (+%d)", v050Label(lang, "more_presets"), hiddenCount)
+							renderCompactChip(toggleLbl, false, func() {
+								state.ShowMoreCustomPresets.Set(true)
+							})
+						} else if expanded {
+							renderCompactChip(v050Label(lang, "less_presets"), false, func() {
+								state.ShowMoreCustomPresets.Set(false)
+							})
+						}
+					}
 				})
 			})
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Wrap(true), s.Gap(8)).Children(func() {
 				renderSegmentedControl([]struct{ Value, Label string }{
 					{string(config.CustomProtocolOpenAI), c.ProtocolOpenAILabel},
+					{string(config.CustomProtocolOpenAIResponses), v050Label(lang, "protocol_openai_responses")},
 					{string(config.CustomProtocolAnthropic), c.ProtocolAnthropicLabel},
 				}, signalStr(state.CustomProtocol), func(val string) {
 					state.CustomProtocol.Set(val)
@@ -1948,24 +1997,26 @@ func renderPlannerDetailPane(ctx *ui.Context, state *SettingsState, lang Languag
 			})
 		})
 
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
-			ui.Text(c.SettingsCustomProtocol).Style(styleBodyLabel)
-			ui.Spacer()
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Wrap(true), s.Gap(8)).Children(func() {
+			ui.Text(c.SettingsCustomProtocol).Style(styleMutedCaption)
 			renderSegmentedControl([]struct{ Value, Label string }{
 				{string(config.CustomProtocolOpenAI), c.ProtocolOpenAILabel},
+				{string(config.CustomProtocolOpenAIResponses), v050Label(lang, "protocol_openai_responses")},
 				{string(config.CustomProtocolAnthropic), c.ProtocolAnthropicLabel},
 			}, signalStr(state.PlannerProtocol), func(val string) {
 				state.PlannerProtocol.Set(val)
 			})
 		})
 
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
-			ui.Text(c.SettingsCustomBaseURL).Style(styleBodyLabel)
-			ui.TextInput(state.PlannerBaseURL).Placeholder(config.DefaultPlannerBaseURL).Style(ccInputStyle, s.Grow(1)).Label(plannerRole + " · " + c.SettingsCustomBaseURL)
-		})
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
-			ui.Text(c.SettingsModelVersion).Style(styleBodyLabel)
-			ui.TextInput(state.PlannerModel).Placeholder(config.DefaultPlannerModel).Style(ccInputStyle, s.Grow(1)).Label(plannerRole + " · " + c.SettingsModelVersion)
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
+				ui.Text(c.SettingsCustomBaseURL).Style(styleMutedCaption)
+				ui.TextInput(state.PlannerBaseURL).Placeholder(config.DefaultPlannerBaseURL).Style(ccInputStyle, s.Width(s.Fill)).Label(plannerRole + " · " + c.SettingsCustomBaseURL)
+			})
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
+				ui.Text(c.SettingsModelVersion).Style(styleMutedCaption)
+				ui.TextInput(state.PlannerModel).Placeholder(config.DefaultPlannerModel).Style(ccInputStyle, s.Width(s.Fill)).Label(plannerRole + " · " + c.SettingsModelVersion)
+			})
 		})
 
 		renderGlacierDivider()
@@ -1990,7 +2041,7 @@ func renderPlannerDetailPane(ctx *ui.Context, state *SettingsState, lang Languag
 // ============================================================================
 // Detail Pane 4: L2 Visual Grounding (OPTIONAL ENHANCEMENT)
 // ============================================================================
-func renderGroundingDetailPane(state *SettingsState, lang Language, c Copy) {
+func renderGroundingDetailPane(ctx *ui.Context, state *SettingsState, lang Language, c Copy) {
 	if state.V030 == nil {
 		return
 	}
@@ -2059,13 +2110,20 @@ func renderGroundingDetailPane(state *SettingsState, lang Language, c Copy) {
 		// Dedicated or reused Key input for Grounding
 		renderGlacierDivider()
 		grdURL := signalStr(state.V030.GroundingBaseURL)
-		renderRoleKeyBlock(nil, state, lang, c, keyBlockOpts{
+		renderRoleKeyBlock(ctx, state, lang, c, keyBlockOpts{
 			slot:          config.SecretKeyGroundingAPIKey,
 			draftSig:      state.KeyVault.DraftFor(config.SecretKeyGroundingAPIKey),
 			status:        state.effectiveURLSlotKeyStatus(config.SecretKeyGroundingAPIKey, grdURL),
 			inputLabel:    v050Label(lang, "grounding_key_label"),
+			testBtnLabel:  grdRole + " · " + c.SettingsTestConnBtn,
+			testingSig:    state.GroundingTesting,
+			connTextSig:   state.GroundingConnText,
+			connErrSig:    state.GroundingConnError,
 			loopbackNoKey: config.IsLoopbackEndpoint(grdURL),
-			showClearKey:  true,
+			onTestConn: func() {
+				runRoleEndpointProbe(ctx, state, c, "grounding", config.SecretKeyGroundingAPIKey, config.CustomProtocolOpenAI, signalStr(state.V030.GroundingBaseURL), state.GroundingTesting, state.GroundingConnText, state.GroundingConnError)
+			},
+			showClearKey: true,
 		})
 	})
 }
@@ -2073,7 +2131,7 @@ func renderGroundingDetailPane(state *SettingsState, lang Language, c Copy) {
 // ============================================================================
 // Detail Pane 5: Standalone Speech STT/TTS (OPTIONAL ENHANCEMENT)
 // ============================================================================
-func renderSpeechDetailPane(state *SettingsState, lang Language, c Copy) {
+func renderSpeechDetailPane(ctx *ui.Context, state *SettingsState, lang Language, c Copy) {
 	if state.V030 == nil {
 		return
 	}
@@ -2129,13 +2187,20 @@ func renderSpeechDetailPane(state *SettingsState, lang Language, c Copy) {
 				ui.TextInput(state.V030.STTModel).Placeholder(config.DefaultSTTModel).Style(ccInputStyle, s.Grow(1)).Label("STT · " + modelsV042Label(lang, "field_model"))
 			})
 			sttURL := signalStr(state.V030.STTBaseURL)
-			renderRoleKeyBlock(nil, state, lang, c, keyBlockOpts{
+			renderRoleKeyBlock(ctx, state, lang, c, keyBlockOpts{
 				slot:          config.SecretKeySTTAPIKey,
 				draftSig:      state.KeyVault.DraftFor(config.SecretKeySTTAPIKey),
 				status:        state.effectiveURLSlotKeyStatus(config.SecretKeySTTAPIKey, sttURL),
 				inputLabel:    v050Label(lang, "stt_key_label"),
+				testBtnLabel:  "STT · " + c.SettingsTestConnBtn,
+				testingSig:    state.STTTesting,
+				connTextSig:   state.STTConnText,
+				connErrSig:    state.STTConnError,
 				loopbackNoKey: config.IsLoopbackEndpoint(sttURL),
-				showClearKey:  true,
+				onTestConn: func() {
+					runRoleEndpointProbe(ctx, state, c, "stt", config.SecretKeySTTAPIKey, config.CustomProtocolOpenAI, signalStr(state.V030.STTBaseURL), state.STTTesting, state.STTConnText, state.STTConnError)
+				},
+				showClearKey: true,
 			})
 		}
 
@@ -2172,13 +2237,20 @@ func renderSpeechDetailPane(state *SettingsState, lang Language, c Copy) {
 				ui.TextInput(state.V030.TTSVoice).Placeholder(config.DefaultTTSVoice).Style(ccInputStyle, s.Width(96)).Label("TTS · " + modelsV042Label(lang, "field_voice"))
 			})
 			ttsURL := signalStr(state.V030.TTSBaseURL)
-			renderRoleKeyBlock(nil, state, lang, c, keyBlockOpts{
+			renderRoleKeyBlock(ctx, state, lang, c, keyBlockOpts{
 				slot:          config.SecretKeyTTSAPIKey,
 				draftSig:      state.KeyVault.DraftFor(config.SecretKeyTTSAPIKey),
 				status:        state.effectiveURLSlotKeyStatus(config.SecretKeyTTSAPIKey, ttsURL),
 				inputLabel:    v050Label(lang, "tts_key_label"),
+				testBtnLabel:  "TTS · " + c.SettingsTestConnBtn,
+				testingSig:    state.TTSTesting,
+				connTextSig:   state.TTSConnText,
+				connErrSig:    state.TTSConnError,
 				loopbackNoKey: config.IsLoopbackEndpoint(ttsURL),
-				showClearKey:  true,
+				onTestConn: func() {
+					runRoleEndpointProbe(ctx, state, c, "tts", config.SecretKeyTTSAPIKey, config.CustomProtocolOpenAI, signalStr(state.V030.TTSBaseURL), state.TTSTesting, state.TTSConnText, state.TTSConnError)
+				},
+				showClearKey: true,
 			})
 		}
 	})
@@ -2717,7 +2789,7 @@ type keyBlockOpts struct {
 }
 
 func renderRoleKeyBlock(ctx *ui.Context, state *SettingsState, lang Language, c Copy, opt keyBlockOpts) {
-	ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
 		// Status header row (NEVER pretends a saved key is missing or swallows Keychain errors!)
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 			ui.Text(c.SettingsAPIKey).Style(styleBodyLabel)
@@ -2896,7 +2968,7 @@ func runPrimaryConnectionProbe(ctx *ui.Context, state *SettingsState, c Copy) {
 		state.setConnResult(localizedSettingsError(state.Lang.Get(), err), true)
 		return
 	}
-	if state.OnTestConnection == nil && state.OnTestConnectionWithDraft == nil {
+	if state.OnTestConnection == nil && state.OnTestConnectionWithDraft == nil && state.OnTestConnectionCtx == nil {
 		state.setConnResult(c.SettingsTestConnOK, false)
 		return
 	}
@@ -2918,14 +2990,21 @@ func runPrimaryConnectionProbe(ctx *ui.Context, state *SettingsState, c Copy) {
 	state.setConnResult(c.SettingsTestingConn, false)
 	myGen := state.probeGen.Add(1)
 	expectedSig := state.providerProbeSignature()
-	go func(probeCfg config.Config, slot config.SecretKey, keyBuf []byte, excl bool, gen uint64, sig string) {
+	probeCtx, probeCancel := state.replaceProbeContext("primary")
+	go func(pctx context.Context, pcancel context.CancelFunc, probeCfg config.Config, slot config.SecretKey, keyBuf []byte, excl bool, gen uint64, sig string) {
+		defer pcancel()
 		defer config.ZeroBytes(keyBuf)
 		var lat time.Duration
 		var probeErr error
-		if state.OnTestConnectionWithDraft != nil {
+		if state.OnTestConnectionCtx != nil {
+			lat, probeErr = state.OnTestConnectionCtx(pctx, probeCfg, slot, keyBuf, excl)
+		} else if state.OnTestConnectionWithDraft != nil {
 			lat, probeErr = state.OnTestConnectionWithDraft(probeCfg, slot, keyBuf, excl)
 		} else {
 			lat, probeErr = state.OnTestConnection(probeCfg, keyBuf)
+		}
+		if pctx.Err() != nil {
+			return
 		}
 		ctx.Post(func() {
 			if state.probeGen.Load() != gen || state.providerProbeSignature() != sig {
@@ -2941,7 +3020,7 @@ func runPrimaryConnectionProbe(ctx *ui.Context, state *SettingsState, c Copy) {
 			}
 			state.setConnResult(fmt.Sprintf("✓ %s (%d ms)", curC.SettingsTestConnOK, lat.Milliseconds()), false)
 		})
-	}(cfg, draftSlot, draftCopy, excludeDedicated, myGen, expectedSig)
+	}(probeCtx, probeCancel, cfg, draftSlot, draftCopy, excludeDedicated, myGen, expectedSig)
 }
 
 func runDecisionConnectionProbe(ctx *ui.Context, state *SettingsState, c Copy) {
@@ -2950,7 +3029,7 @@ func runDecisionConnectionProbe(ctx *ui.Context, state *SettingsState, c Copy) {
 		state.setDecisionConnResult(localizedSettingsError(state.Lang.Get(), err), true)
 		return
 	}
-	if state.OnTestDecisionConnection == nil && state.OnTestDecisionConnectionWithDraft == nil {
+	if state.OnTestDecisionConnection == nil && state.OnTestDecisionConnectionWithDraft == nil && state.OnTestDecisionConnectionCtx == nil {
 		state.setDecisionConnResult(c.SettingsTestConnOK, false)
 		return
 	}
@@ -2980,14 +3059,21 @@ func runDecisionConnectionProbe(ctx *ui.Context, state *SettingsState, c Copy) {
 	state.setDecisionConnResult(c.SettingsTestingConn, false)
 	myGen := state.decProbeGen.Add(1)
 	expectedSig := state.decisionProbeSignature()
-	go func(probeCfg config.Config, slot config.SecretKey, keyBuf []byte, excl bool, gen uint64, sig string) {
+	probeCtx, probeCancel := state.replaceProbeContext("decision")
+	go func(pctx context.Context, pcancel context.CancelFunc, probeCfg config.Config, slot config.SecretKey, keyBuf []byte, excl bool, gen uint64, sig string) {
+		defer pcancel()
 		defer config.ZeroBytes(keyBuf)
 		var lat time.Duration
 		var probeErr error
-		if state.OnTestDecisionConnectionWithDraft != nil {
+		if state.OnTestDecisionConnectionCtx != nil {
+			lat, probeErr = state.OnTestDecisionConnectionCtx(pctx, probeCfg, slot, keyBuf, excl)
+		} else if state.OnTestDecisionConnectionWithDraft != nil {
 			lat, probeErr = state.OnTestDecisionConnectionWithDraft(probeCfg, slot, keyBuf, excl)
 		} else {
 			lat, probeErr = state.OnTestDecisionConnection(probeCfg, keyBuf)
+		}
+		if pctx.Err() != nil {
+			return
 		}
 		ctx.Post(func() {
 			if state.decProbeGen.Load() != gen || state.decisionProbeSignature() != sig {
@@ -3003,7 +3089,7 @@ func runDecisionConnectionProbe(ctx *ui.Context, state *SettingsState, c Copy) {
 			}
 			state.setDecisionConnResult(fmt.Sprintf("✓ %s (%d ms)", curC.SettingsTestConnOK, lat.Milliseconds()), false)
 		})
-	}(cfg, draftSlot, draftCopy, excludeDedicated, myGen, expectedSig)
+	}(probeCtx, probeCancel, cfg, draftSlot, draftCopy, excludeDedicated, myGen, expectedSig)
 }
 
 func runPlannerConnectionProbe(ctx *ui.Context, state *SettingsState, c Copy) {
@@ -3012,7 +3098,7 @@ func runPlannerConnectionProbe(ctx *ui.Context, state *SettingsState, c Copy) {
 		state.setPlannerConnResult(localizedSettingsError(state.Lang.Get(), err), true)
 		return
 	}
-	if state.OnTestPlannerConnection == nil && state.OnTestPlannerConnectionWithDraft == nil {
+	if state.OnTestPlannerConnection == nil && state.OnTestPlannerConnectionWithDraft == nil && state.OnTestPlannerConnectionCtx == nil {
 		state.setPlannerConnResult(c.SettingsTestConnOK, false)
 		return
 	}
@@ -3033,14 +3119,21 @@ func runPlannerConnectionProbe(ctx *ui.Context, state *SettingsState, c Copy) {
 	state.setPlannerConnResult(c.SettingsTestingConn, false)
 	myGen := state.planProbeGen.Add(1)
 	expectedSig := state.plannerProbeSignature()
-	go func(probeCfg config.Config, slot config.SecretKey, keyBuf []byte, excl bool, gen uint64, sig string) {
+	probeCtx, probeCancel := state.replaceProbeContext("planner")
+	go func(pctx context.Context, pcancel context.CancelFunc, probeCfg config.Config, slot config.SecretKey, keyBuf []byte, excl bool, gen uint64, sig string) {
+		defer pcancel()
 		defer config.ZeroBytes(keyBuf)
 		var lat time.Duration
 		var probeErr error
-		if state.OnTestPlannerConnectionWithDraft != nil {
+		if state.OnTestPlannerConnectionCtx != nil {
+			lat, probeErr = state.OnTestPlannerConnectionCtx(pctx, probeCfg, slot, keyBuf, excl)
+		} else if state.OnTestPlannerConnectionWithDraft != nil {
 			lat, probeErr = state.OnTestPlannerConnectionWithDraft(probeCfg, slot, keyBuf, excl)
 		} else {
 			lat, probeErr = state.OnTestPlannerConnection(probeCfg, keyBuf)
+		}
+		if pctx.Err() != nil {
+			return
 		}
 		ctx.Post(func() {
 			if state.planProbeGen.Load() != gen || state.plannerProbeSignature() != sig {
@@ -3056,5 +3149,82 @@ func runPlannerConnectionProbe(ctx *ui.Context, state *SettingsState, c Copy) {
 			}
 			state.setPlannerConnResult(fmt.Sprintf("✓ %s (%d ms)", curC.SettingsTestConnOK, lat.Milliseconds()), false)
 		})
-	}(cfg, draftSlot, draftCopy, excludeDedicated, myGen, expectedSig)
+	}(probeCtx, probeCancel, cfg, draftSlot, draftCopy, excludeDedicated, myGen, expectedSig)
+}
+
+func runRoleEndpointProbe(
+	ctx *ui.Context,
+	state *SettingsState,
+	c Copy,
+	roleKey string,
+	slot config.SecretKey,
+	protocol config.CustomProtocol,
+	baseURL string,
+	testingSig *ui.Signal[bool],
+	textSig *ui.Signal[string],
+	errSig *ui.Signal[bool],
+) {
+	setRes := func(msg string, isErr bool) {
+		if textSig != nil {
+			textSig.Set(msg)
+		}
+		if errSig != nil {
+			errSig.Set(isErr)
+		}
+	}
+	cleanURL, err := config.VerifyCustomHTTPEndpoint(baseURL)
+	if err != nil {
+		setRes(localizedSettingsError(state.Lang.Get(), err), true)
+		return
+	}
+	if state.OnTestRoleEndpointCtx == nil {
+		setRes(c.SettingsTestConnOK, false)
+		return
+	}
+	draftSlot := slot
+	draftCopy := readDraftBytesForSlot(state, slot)
+	if len(draftCopy) == 0 {
+		if fb := config.VendorFallbackSecretKeyForURL(cleanURL); fb != "" {
+			if v := readDraftBytesForSlot(state, fb); len(v) > 0 {
+				draftSlot = fb
+				draftCopy = v
+			}
+		}
+	}
+	excludeDedicated := state.hasHostChangedForSlot(slot, cleanURL)
+	if testingSig != nil {
+		testingSig.Set(true)
+	}
+	setRes(c.SettingsTestingConn, false)
+	myGen := state.roleProbeGen.Add(1)
+	probeCtx, probeCancel := state.replaceProbeContext(roleKey)
+	go func(pctx context.Context, pcancel context.CancelFunc, u string, dSlot config.SecretKey, keyBuf []byte, excl bool, gen uint64) {
+		defer pcancel()
+		defer config.ZeroBytes(keyBuf)
+		lat, probeErr := state.OnTestRoleEndpointCtx(pctx, slot, protocol, u, dSlot, keyBuf, excl)
+		if pctx.Err() != nil {
+			return
+		}
+		post := func(fn func()) {
+			if ctx != nil {
+				ctx.Post(fn)
+			} else {
+				fn()
+			}
+		}
+		post(func() {
+			if state.roleProbeGen.Load() != gen {
+				return
+			}
+			if testingSig != nil {
+				testingSig.Set(false)
+			}
+			curC := copyFor(state.Lang.Get())
+			if probeErr != nil {
+				setRes(curC.SettingsTestConnFail+": "+localizedSettingsError(state.Lang.Get(), probeErr), true)
+				return
+			}
+			setRes(fmt.Sprintf("✓ %s (%d ms)", curC.SettingsTestConnOK, lat.Milliseconds()), false)
+		})
+	}(probeCtx, probeCancel, cleanURL, draftSlot, draftCopy, excludeDedicated, myGen)
 }

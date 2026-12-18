@@ -6,9 +6,11 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"structs"
 	"sync"
+	"time"
 	"unicode/utf16"
 	"unsafe"
 
@@ -43,6 +45,8 @@ const (
 	smCXVirtualScreen uintptr = 78
 	smCYVirtualScreen uintptr = 79
 
+	swRestore uintptr = 9
+
 	wheelDelta int32 = 120
 )
 
@@ -52,6 +56,12 @@ var (
 	procGetSystemMetrics          = modUser32.NewProc("GetSystemMetrics")
 	procGetCursorPos              = modUser32.NewProc("GetCursorPos")
 	procSetProcessDpiAwarenessCtx = modUser32.NewProc("SetProcessDpiAwarenessContext")
+	procIsWindow                  = modUser32.NewProc("IsWindow")
+	procGetWindowThreadProcessId  = modUser32.NewProc("GetWindowThreadProcessId")
+	procSetForegroundWindow       = modUser32.NewProc("SetForegroundWindow")
+	procGetForegroundWindow       = modUser32.NewProc("GetForegroundWindow")
+	procIsIconic                  = modUser32.NewProc("IsIconic")
+	procShowWindow                = modUser32.NewProc("ShowWindow")
 	winDpiInitOnce                sync.Once
 )
 
@@ -365,9 +375,74 @@ func (e *windowsExecutor) Execute(ctx context.Context, act domain.Action) (domai
 		}
 		return domain.OutcomeSubmitted, nil
 
+	case domain.ActionFocusWindow:
+		if err := e.focusWindow(ctx, act.TargetWindowID, act.TargetPID); err != nil {
+			return domain.OutcomeFailed, err
+		}
+		return domain.OutcomeSubmitted, nil
+
 	default:
 		return domain.OutcomeRejected, broker.ErrUnsupportedAction
 	}
+}
+
+func parseWindowsHWND(raw string) (uintptr, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return 0, fmt.Errorf("windows focus: empty target window id")
+	}
+	lower := strings.ToLower(s)
+	if strings.HasPrefix(lower, "hwnd:") {
+		s = strings.TrimSpace(s[5:])
+	}
+	v, err := strconv.ParseUint(s, 0, 64)
+	if err != nil || v == 0 {
+		return 0, fmt.Errorf("windows focus: invalid hwnd %q", raw)
+	}
+	return uintptr(v), nil
+}
+
+// focusWindow verifies live HWND + authoritative TargetPID ownership before activating and
+// requires post-focus GetForegroundWindow() + PID confirmation fail-closed (v0.5.1 Batch 3.2).
+func (e *windowsExecutor) focusWindow(ctx context.Context, windowID string, targetPID int) error {
+	if targetPID <= 0 {
+		return fmt.Errorf("windows focus: missing broker-authoritative target_pid")
+	}
+	hwnd, err := parseWindowsHWND(windowID)
+	if err != nil {
+		return err
+	}
+	if r, _, _ := procIsWindow.Call(hwnd); r == 0 {
+		return fmt.Errorf("windows focus: target hwnd is no longer a valid window")
+	}
+	var actualPID uint32
+	_, _, _ = procGetWindowThreadProcessId.Call(hwnd, uintptr(unsafe.Pointer(&actualPID)))
+	if actualPID == 0 || actualPID != uint32(targetPID) {
+		return fmt.Errorf("windows focus: hwnd pid mismatch (want=%d got=%d)", targetPID, actualPID)
+	}
+	if iconic, _, _ := procIsIconic.Call(hwnd); iconic != 0 {
+		_, _, _ = procShowWindow.Call(hwnd, swRestore)
+	}
+	_, _, _ = procSetForegroundWindow.Call(hwnd)
+
+	deadline := time.Now().Add(120 * time.Millisecond)
+	for {
+		fg, _, _ := procGetForegroundWindow.Call()
+		if fg == hwnd {
+			var fgPID uint32
+			_, _, _ = procGetWindowThreadProcessId.Call(fg, uintptr(unsafe.Pointer(&fgPID)))
+			if fgPID == uint32(targetPID) {
+				return nil
+			}
+		}
+		if time.Now().After(deadline) {
+			break
+		}
+		if err := sleepContext(ctx, 10*time.Millisecond); err != nil {
+			return err
+		}
+	}
+	return fmt.Errorf("windows focus: foreground verification failed for target pid %d", targetPID)
 }
 
 func (e *windowsExecutor) ReleaseKey(key string) error {

@@ -49,6 +49,11 @@ const (
 	kCGEventFlagMaskControl    uint64 = 0x00040000
 	kCGEventFlagMaskAlternate  uint64 = 0x00080000
 	kCGEventFlagMaskCommand    uint64 = 0x00100000
+
+	// NSApplicationActivateIgnoringOtherApps = 1 << 1 (AppKit NSRunningApplication.h).
+	nsAppActivateIgnoringOtherApps uint64 = 1 << 1
+	darwinActivationTimeout               = 120 * time.Millisecond
+	darwinActivationPoll                  = 15 * time.Millisecond
 )
 
 type cgPoint struct {
@@ -70,6 +75,24 @@ type darwinExecSyms struct {
 	cgEventSetFlags              func(event uintptr, flags uint64)
 	cgEventPost                  func(tap uint32, event uintptr)
 	cfRelease                    func(cf uintptr)
+
+	// Explicit AppKit/ObjC symbols for fail-closed target PID activation (v0.5.1 Batch 1.2).
+	objcGetClass        func(name string) uintptr
+	selRegisterName     func(name string) uintptr
+	objcMsgSendPtr      func(recv, sel uintptr) uintptr
+	objcMsgSendPtrInt32 func(recv, sel uintptr, pid int32) uintptr
+	objcMsgSendBool     func(recv, sel uintptr) bool
+	objcMsgSendBoolU64  func(recv, sel uintptr, opts uint64) bool
+	objcMsgSendInt32    func(recv, sel uintptr) int32
+
+	clsRunningApp      uintptr
+	clsWorkspace       uintptr
+	selRunningWithPID  uintptr
+	selIsActive        uintptr
+	selActivateWithOpt uintptr
+	selSharedWorkspace uintptr
+	selFrontmostApp    uintptr
+	selProcessID       uintptr
 }
 
 var globalDarwinExec darwinExecSyms
@@ -84,6 +107,19 @@ func (d *darwinExecSyms) init() error {
 		cf, err := purego.Dlopen("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", purego.RTLD_LAZY|purego.RTLD_GLOBAL)
 		if err != nil {
 			d.initErr = fmt.Errorf("darwin executor: dlopen CoreFoundation: %w", err)
+			return
+		}
+		if _, err := purego.Dlopen("/System/Library/Frameworks/Foundation.framework/Foundation", purego.RTLD_LAZY|purego.RTLD_GLOBAL); err != nil {
+			d.initErr = fmt.Errorf("darwin executor: dlopen Foundation: %w", err)
+			return
+		}
+		if _, err := purego.Dlopen("/System/Library/Frameworks/AppKit.framework/AppKit", purego.RTLD_LAZY|purego.RTLD_GLOBAL); err != nil {
+			d.initErr = fmt.Errorf("darwin executor: dlopen AppKit: %w", err)
+			return
+		}
+		objc, err := purego.Dlopen("/usr/lib/libobjc.A.dylib", purego.RTLD_LAZY|purego.RTLD_GLOBAL)
+		if err != nil {
+			d.initErr = fmt.Errorf("darwin executor: dlopen libobjc: %w", err)
 			return
 		}
 		for _, item := range []struct {
@@ -101,6 +137,13 @@ func (d *darwinExecSyms) init() error {
 			{&d.cgEventSetFlags, cg, "CGEventSetFlags"},
 			{&d.cgEventPost, cg, "CGEventPost"},
 			{&d.cfRelease, cf, "CFRelease"},
+			{&d.objcGetClass, objc, "objc_getClass"},
+			{&d.selRegisterName, objc, "sel_registerName"},
+			{&d.objcMsgSendPtr, objc, "objc_msgSend"},
+			{&d.objcMsgSendPtrInt32, objc, "objc_msgSend"},
+			{&d.objcMsgSendBool, objc, "objc_msgSend"},
+			{&d.objcMsgSendBoolU64, objc, "objc_msgSend"},
+			{&d.objcMsgSendInt32, objc, "objc_msgSend"},
 		} {
 			sym, sErr := purego.Dlsym(item.lib, item.name)
 			if sErr != nil || sym == 0 {
@@ -108,6 +151,21 @@ func (d *darwinExecSyms) init() error {
 				return
 			}
 			purego.RegisterFunc(item.dst, sym)
+		}
+		d.clsRunningApp = d.objcGetClass("NSRunningApplication")
+		d.clsWorkspace = d.objcGetClass("NSWorkspace")
+		d.selRunningWithPID = d.selRegisterName("runningApplicationWithProcessIdentifier:")
+		d.selIsActive = d.selRegisterName("isActive")
+		d.selActivateWithOpt = d.selRegisterName("activateWithOptions:")
+		d.selSharedWorkspace = d.selRegisterName("sharedWorkspace")
+		d.selFrontmostApp = d.selRegisterName("frontmostApplication")
+		d.selProcessID = d.selRegisterName("processIdentifier")
+		if d.clsRunningApp == 0 || d.clsWorkspace == 0 ||
+			d.selRunningWithPID == 0 || d.selIsActive == 0 ||
+			d.selActivateWithOpt == 0 || d.selSharedWorkspace == 0 ||
+			d.selFrontmostApp == 0 || d.selProcessID == 0 {
+			d.initErr = fmt.Errorf("darwin executor: failed to resolve AppKit NSRunningApplication/NSWorkspace runtime selectors")
+			return
 		}
 	})
 	return d.initErr
@@ -186,6 +244,48 @@ func (e *darwinExecutor) moveTo(ctx context.Context, to domain.Point, preset dom
 	return nil
 }
 
+func (e *darwinExecutor) frontmostPID() int {
+	ws := globalDarwinExec.objcMsgSendPtr(globalDarwinExec.clsWorkspace, globalDarwinExec.selSharedWorkspace)
+	if ws == 0 {
+		return 0
+	}
+	app := globalDarwinExec.objcMsgSendPtr(ws, globalDarwinExec.selFrontmostApp)
+	if app == 0 {
+		return 0
+	}
+	return int(globalDarwinExec.objcMsgSendInt32(app, globalDarwinExec.selProcessID))
+}
+
+// ensureAppActivated activates the broker-verified TargetPID before posting macOS pointer/key events
+// and verifies frontmost process identity fail-closed (v0.5.1 Batch 1.2).
+func (e *darwinExecutor) ensureAppActivated(ctx context.Context, targetPID int) error {
+	if targetPID <= 0 || targetPID > math.MaxInt32 {
+		return fmt.Errorf("darwin executor: invalid target pid %d", targetPID)
+	}
+	app := globalDarwinExec.objcMsgSendPtrInt32(globalDarwinExec.clsRunningApp, globalDarwinExec.selRunningWithPID, int32(targetPID))
+	if app == 0 {
+		return fmt.Errorf("darwin executor: target pid %d is not running", targetPID)
+	}
+	if globalDarwinExec.objcMsgSendBool(app, globalDarwinExec.selIsActive) && e.frontmostPID() == targetPID {
+		return nil
+	}
+	if !globalDarwinExec.objcMsgSendBoolU64(app, globalDarwinExec.selActivateWithOpt, nsAppActivateIgnoringOtherApps) {
+		return fmt.Errorf("darwin executor: failed to activate target pid %d", targetPID)
+	}
+	deadline := time.Now().Add(darwinActivationTimeout)
+	for {
+		if globalDarwinExec.objcMsgSendBool(app, globalDarwinExec.selIsActive) && e.frontmostPID() == targetPID {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("darwin executor: target pid %d activation timed out (frontmost=%d)", targetPID, e.frontmostPID())
+		}
+		if err := sleepContext(ctx, darwinActivationPoll); err != nil {
+			return err
+		}
+	}
+}
+
 func (e *darwinExecutor) Execute(ctx context.Context, act domain.Action) (domain.Outcome, error) {
 	if err := ctx.Err(); err != nil {
 		return domain.OutcomeNotStarted, err
@@ -196,6 +296,22 @@ func (e *darwinExecutor) Execute(ctx context.Context, act domain.Action) (domain
 
 	e.setAutomation(true)
 	defer e.setAutomation(false)
+
+	switch act.Kind {
+	case domain.ActionFocusWindow:
+		if err := e.ensureAppActivated(ctx, act.TargetPID); err != nil {
+			return domain.OutcomeFailed, err
+		}
+		return domain.OutcomeSubmitted, nil
+
+	case domain.ActionClick, domain.ActionDoubleClick, domain.ActionRightClick,
+		domain.ActionDrag, domain.ActionScroll, domain.ActionPress, domain.ActionHotkey, domain.ActionText:
+		if act.TargetPID > 0 {
+			if err := e.ensureAppActivated(ctx, act.TargetPID); err != nil {
+				return domain.OutcomeFailed, err
+			}
+		}
+	}
 
 	switch act.Kind {
 	case domain.ActionMove:

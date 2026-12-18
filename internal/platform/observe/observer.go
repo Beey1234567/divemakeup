@@ -96,6 +96,10 @@ type platformBackend interface {
 	Close() error
 }
 
+type windowLookupBackend interface {
+	LookupWindow(ctx context.Context, windowID string, excludePIDs []int) (domain.WindowIdentity, error)
+}
+
 // Observer implements ports.Observer by combining OS-native read-only capture with
 // transactional consistency checks, monotonic topology/target revisions, and the privacy pipeline.
 type Observer struct {
@@ -193,6 +197,32 @@ func (o *Observer) currentExcludePIDs() []int {
 		}
 	}
 	return out
+}
+
+// LookupWindow resolves a specific OS window by its platform WindowID (e.g. macOS CGWindowID or
+// Windows HWND) using strictly read-only OS metadata APIs (AST Gate 2b compliant) and applies
+// Dive Makeup's privacy sensitive-app classification (v0.5.1 Codex P1 — ActionFocusWindow verifier).
+func (o *Observer) LookupWindow(ctx context.Context, windowID string) (domain.WindowIdentity, error) {
+	if o == nil || o.backend == nil {
+		return domain.WindowIdentity{}, ErrUnsupportedPlatform
+	}
+	id := strings.TrimSpace(windowID)
+	if id == "" {
+		return domain.WindowIdentity{}, errors.New("observe: empty target window id")
+	}
+	lb, ok := o.backend.(windowLookupBackend)
+	if !ok {
+		return domain.WindowIdentity{}, ErrUnsupportedPlatform
+	}
+	excludePIDs := o.currentExcludePIDs()
+	win, err := lb.LookupWindow(ctx, id, excludePIDs)
+	if err != nil {
+		return domain.WindowIdentity{}, err
+	}
+	if o.privacySnapshot().IsSensitiveWindow(win) {
+		win.SensitiveApp = true
+	}
+	return win, nil
 }
 
 // Close releases OS capture resources (such as DXGI Desktop Duplication sessions) idempotently.

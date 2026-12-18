@@ -593,3 +593,182 @@ func (p *AnthropicCompatPlanner) Plan(ctx context.Context, req PlanRequest) (Pla
 	}
 	return PlanDecision{}, errors.New("classic anthropic: response contained neither desktop_action nor finish_task tool_use")
 }
+
+// OpenAIResponsesPlanner implements Planner over OpenAI's /v1/responses API with mandatory
+// "store": false, typed input_text/input_image items, strict refusal/incomplete/failed handling,
+// and in-memory key zeroing on Close (v0.5.1 Batch 3.3).
+type OpenAIResponsesPlanner struct {
+	mu           sync.Mutex
+	closed       bool
+	endpoint     string
+	model        string
+	apiKey       []byte
+	extraHeaders map[string]string
+	sendImage    bool
+	client       *http.Client
+}
+
+// NewOpenAIResponsesPlanner validates endpoint TLS/loopback rules and initializes an OpenAI Responses planner.
+func NewOpenAIResponsesPlanner(cfg OpenAICompatConfig) (*OpenAIResponsesPlanner, error) {
+	ep := strings.TrimSpace(cfg.Endpoint)
+	if err := decision.ValidateDecisionEndpoint(ep); err != nil {
+		return nil, fmt.Errorf("classic openai_responses: %w", err)
+	}
+	model := strings.TrimSpace(cfg.Model)
+	if model == "" {
+		return nil, errors.New("classic openai_responses: model is required")
+	}
+	cli := cfg.HTTPClient
+	if cli == nil {
+		cli = newHardenedHTTPClient(cfg.Timeout)
+	}
+	hdrs := make(map[string]string, len(cfg.ExtraHeaders))
+	for k, v := range cfg.ExtraHeaders {
+		if strings.EqualFold(strings.TrimSpace(k), "Authorization") || strings.EqualFold(strings.TrimSpace(k), "Content-Type") {
+			continue
+		}
+		hdrs[k] = v
+	}
+	var keyBuf []byte
+	if len(cfg.APIKeyBytes) > 0 {
+		keyBuf = bytes.Clone(bytes.TrimSpace(cfg.APIKeyBytes))
+	} else if s := strings.TrimSpace(cfg.APIKey); s != "" {
+		keyBuf = []byte(s)
+	}
+	return &OpenAIResponsesPlanner{
+		endpoint:     ep,
+		model:        model,
+		apiKey:       keyBuf,
+		extraHeaders: hdrs,
+		sendImage:    cfg.SendImage,
+		client:       cli,
+	}, nil
+}
+
+// Close zeroes in-memory API key bytes and marks the planner closed.
+func (p *OpenAIResponsesPlanner) Close() {
+	p.mu.Lock()
+	clear(p.apiKey)
+	p.apiKey = nil
+	p.closed = true
+	p.mu.Unlock()
+}
+
+func (p *OpenAIResponsesPlanner) Name() string { return "openai_responses:" + p.model }
+
+func (p *OpenAIResponsesPlanner) Plan(ctx context.Context, req PlanRequest) (PlanDecision, error) {
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return PlanDecision{}, errors.New("classic openai_responses: planner closed")
+	}
+	keyCopy := bytes.Clone(p.apiKey)
+	p.mu.Unlock()
+	defer clear(keyCopy)
+
+	userParts := []map[string]any{
+		{"type": "input_text", "text": buildUserPromptText(req)},
+	}
+	if p.sendImage && len(req.Observation.EncodedJPEG) > 0 && !req.Observation.SelfPolluted {
+		userParts = append(userParts, map[string]any{
+			"type":      "input_image",
+			"image_url": "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(req.Observation.EncodedJPEG),
+		})
+	}
+
+	bodyObj := map[string]any{
+		"model":             p.model,
+		"store":             false,
+		"temperature":       0,
+		"max_output_tokens": 512,
+		"instructions":      classicSystemPrompt,
+		"text": map[string]any{
+			"format": map[string]string{"type": "json_object"},
+		},
+		"input": []map[string]any{
+			{"role": "user", "content": userParts},
+		},
+	}
+	rawReq, err := json.Marshal(bodyObj)
+	if err != nil {
+		return PlanDecision{}, err
+	}
+
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.endpoint, bytes.NewReader(rawReq))
+	if err != nil {
+		return PlanDecision{}, err
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	if len(keyCopy) > 0 {
+		httpReq.Header.Set("Authorization", "Bearer "+string(keyCopy))
+	}
+	for k, v := range p.extraHeaders {
+		httpReq.Header.Set(k, v)
+	}
+
+	resp, err := p.client.Do(httpReq)
+	if err != nil {
+		return PlanDecision{}, fmt.Errorf("classic openai_responses: request failed: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	rawResp, err := io.ReadAll(io.LimitReader(resp.Body, maxClassicResponseBytes+1))
+	if err != nil {
+		return PlanDecision{}, fmt.Errorf("classic openai_responses: read body: %w", err)
+	}
+	if len(rawResp) > maxClassicResponseBytes {
+		return PlanDecision{}, errors.New("classic openai_responses: response exceeds 256 KiB cap")
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return PlanDecision{}, fmt.Errorf("classic openai_responses: HTTP %d", resp.StatusCode)
+	}
+
+	var parsed struct {
+		Status string `json:"status"`
+		Error  *struct {
+			Code string `json:"code"`
+		} `json:"error"`
+		Output []struct {
+			Type    string `json:"type"`
+			Content []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"output"`
+	}
+	if err := json.Unmarshal(rawResp, &parsed); err != nil {
+		return PlanDecision{}, fmt.Errorf("classic openai_responses: decode envelope: %w", err)
+	}
+	if parsed.Error != nil {
+		return PlanDecision{}, errors.New("classic openai_responses: upstream returned error object")
+	}
+	switch strings.ToLower(strings.TrimSpace(parsed.Status)) {
+	case "", "completed":
+	case "incomplete", "failed", "cancelled":
+		return PlanDecision{}, fmt.Errorf("classic openai_responses: terminal status %s", parsed.Status)
+	default:
+		return PlanDecision{}, fmt.Errorf("classic openai_responses: unexpected status %q", parsed.Status)
+	}
+
+	var content strings.Builder
+	for _, item := range parsed.Output {
+		for _, part := range item.Content {
+			switch part.Type {
+			case "refusal":
+				return PlanDecision{Refused: true, Summary: "planner refused request"}, nil
+			case "output_text":
+				content.WriteString(part.Text)
+			}
+		}
+	}
+	txt := strings.TrimSpace(content.String())
+	if txt == "" {
+		return PlanDecision{}, errors.New("classic openai_responses: empty output_text")
+	}
+
+	var wire jsonPlanWire
+	if err := json.Unmarshal([]byte(stripMarkdownFence(txt)), &wire); err != nil {
+		return PlanDecision{}, fmt.Errorf("classic openai_responses: decode plan JSON: %w", err)
+	}
+	return wire.toDecision()
+}
