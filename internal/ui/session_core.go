@@ -1602,7 +1602,7 @@ func (c *SessionCore) StartSandboxSession(ctx context.Context, sandboxID string)
 		Audio:           c.audio,
 		Revisions:       c.overlays,
 		ExclusionHealth: c.exclHealth,
-		Callbacks:       c.buildEngineCallbacks(spec.ID),
+		Callbacks:       c.buildEngineCallbacks(spec.ID, sid),
 		NowFn:           c.nowFn,
 	})
 	if err != nil {
@@ -1801,7 +1801,7 @@ func (c *SessionCore) StartLiveSession(ctx context.Context) error {
 		Revisions:       c.overlays,
 		ExclusionHealth: c.exclHealth,
 		Decider:         c.ActiveDecisionRouter(),
-		Callbacks:       c.buildEngineCallbacks(""),
+		Callbacks:       c.buildEngineCallbacks("", sid),
 		NowFn:           c.nowFn,
 	})
 	if err != nil {
@@ -3111,20 +3111,35 @@ func (c *SessionCore) Close() {
 	}
 }
 
-func (c *SessionCore) buildEngineCallbacks(sandboxID string) tutor.Callbacks {
+func (c *SessionCore) buildEngineCallbacks(sandboxID, sessionID string) tutor.Callbacks {
+	isCurrentSession := func() bool {
+		c.opMu.Lock()
+		cur := c.activePolicy != nil && c.activePolicy.SessionID() == sessionID
+		c.opMu.Unlock()
+		return cur
+	}
 	return tutor.Callbacks{
 		OnTranscriptDelta: func(ep uint64, turnID, delta string) {
+			if !isCurrentSession() {
+				return
+			}
 			if c.cb.OnTranscriptDelta != nil {
 				c.cb.OnTranscriptDelta(ep, turnID, delta)
 			}
 		},
 		OnTranscriptDone: func(ep uint64, turnID, full string) {
+			if !isCurrentSession() {
+				return
+			}
 			c.lastActivityNano.Store(c.nowFn().UnixNano())
 			if c.cb.OnTranscriptDone != nil {
 				c.cb.OnTranscriptDone(ep, turnID, full)
 			}
 		},
 		OnUserTranscript: func(ep uint64, turnID, text string) {
+			if !isCurrentSession() {
+				return
+			}
 			c.lastActivityNano.Store(c.nowFn().UnixNano())
 			c.opMu.Lock()
 			pol := c.activePolicy
@@ -3167,6 +3182,9 @@ func (c *SessionCore) buildEngineCallbacks(sandboxID string) tutor.Callbacks {
 			}
 		},
 		OnTurnComplete: func(ep uint64, turnID string) {
+			if !isCurrentSession() {
+				return
+			}
 			c.lastActivityNano.Store(c.nowFn().UnixNano())
 			c.opMu.Lock()
 			pol := c.activePolicy
@@ -3188,6 +3206,10 @@ func (c *SessionCore) buildEngineCallbacks(sandboxID string) tutor.Callbacks {
 			}
 		},
 		OnCutInputs: func(mode control.StopMode, _ control.SessionPhase) {
+			// Guard against retired engines finishing closeEngineAsync clobbering a newer live session.
+			if !isCurrentSession() {
+				return
+			}
 			// Codex v3 P0-1: TutorEngine internal SafetyStop / EndSession synchronously revokes
 			// any active MicLease (PTT or HandsFree) and wipes owned buffers before async close!
 			if mode == control.StopModeEndSession || mode == control.StopModeSafetyPause {
@@ -3202,6 +3224,9 @@ func (c *SessionCore) buildEngineCallbacks(sandboxID string) tutor.Callbacks {
 			}
 		},
 		OnWarning: func(code, _ string) {
+			if !isCurrentSession() {
+				return
+			}
 			switch code {
 			case "budget_soft_warning":
 				c.emitIssue(control.NewIssue(control.IssueBudgetSoftWarning))
@@ -3210,11 +3235,18 @@ func (c *SessionCore) buildEngineCallbacks(sandboxID string) tutor.Callbacks {
 			}
 		},
 		OnError: func(err error) {
+			if !isCurrentSession() {
+				return
+			}
 			if err != nil {
 				c.emitIssue(control.ClassifyError(err))
 			}
 		},
 		OnStopReport: func(rep control.StopReport) {
+			// Guard against retired engines finishing closeEngineAsync clobbering active overlays/phase!
+			if !isCurrentSession() {
+				return
+			}
 			if rep.ResultPhase == control.SessionPhaseStopped || rep.ResultPhase == control.SessionPhaseStoppedForSafety {
 				c.overlays.SetSharingActive(false)
 			}
